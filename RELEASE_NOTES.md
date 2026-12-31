@@ -1,13 +1,11 @@
 ## 更新内容
 
-- 新增可自定义的超大号和中号组件。每个组件都能单独选择平台，也可以先在桌面试摆。
-- A1 总览的「最近游玩」会按封面数量收拢。可隐藏封面或显示 1 至 5 款游戏，也能单独开关近 14 天统计和背景轮换。
-- Nintendo 和 PlayStation 登录可跟随默认浏览器或使用隐私会话。授权失效时，可在平台页直接重新登录。
-- 中文时长和游戏数量不再显示千分位逗号。已有桌面组件无需重新添加。
+- 在「桌面组件」中点「组件设置」，即可选择平台并保存到经典 A1、A2、A3 或 M1。同款经典组件共用设置，无需重新添加。
+- 修复自定义组件只显示占位内容、右键菜单缺少编辑入口的问题。右键选择带组件名称的编辑项，即可单独设置这张卡片。
+- 预览背景自动跟随 macOS 深浅色外观，移除手动切换菜单和重复提示。
 
 ## What's new
 
-- Choose platforms independently for each customizable extra-large or medium widget. Try a layout on your desktop before adding it.
-- A1 now fits the Recently Played panel to its covers. Hide it or show up to five games, and toggle 14-day stats and background rotation separately.
-- Use your default browser or a private session for Nintendo and PlayStation sign-in. Sign in again directly from the platform page when a session expires.
-- Chinese number formatting now omits thousands separators. Existing widgets stay in place.
+- In Widgets, open Widget Settings to choose platforms for classic A1, A2, A3, or M1 widgets. Changes apply to all widgets of the same style without adding them again.
+- Fixed custom widgets showing placeholders or missing their editing option. Right-click a widget and choose Edit followed by its name to customize it individually.
+- The preview background now follows the macOS appearance. Removed the background picker and a redundant hint.
