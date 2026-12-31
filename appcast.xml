@@ -3,30 +3,29 @@
     <channel>
         <title>Hourcade</title>
         <item>
-            <title>1.4.0</title>
-            <pubDate>Tue, 20 Oct 2026 11:39:00 +0000</pubDate>
-            <sparkle:version>7</sparkle:version>
-            <sparkle:shortVersionString>1.4.0</sparkle:shortVersionString>
+            <title>1.4.1</title>
+            <pubDate>Thu, 31 Dec 2026 06:10:46 +0000</pubDate>
+            <sparkle:version>10</sparkle:version>
+            <sparkle:shortVersionString>1.4.1</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
             <sparkle:hardwareRequirements>arm64</sparkle:hardwareRequirements>
             <description><![CDATA[<!DOCTYPE html><html><head><meta charset="utf-8"><style>body{font-family:-apple-system,sans-serif;font-size:13px;line-height:1.5;padding:8px;}pre{white-space:pre-wrap;}</style></head><body><pre>
 ## 更新内容
 
-### 新功能
+- 新增可自定义的超大号和中号组件。每个组件都能单独选择平台，也可以先在桌面试摆。
+- A1 总览的「最近游玩」会按封面数量收拢。可隐藏封面或显示 1 至 5 款游戏，也能单独开关近 14 天统计和背景轮换。
+- Nintendo 和 PlayStation 登录可跟随默认浏览器或使用隐私会话。授权失效时，可在平台页直接重新登录。
+- 中文时长和游戏数量不再显示千分位逗号。已有桌面组件无需重新添加。
 
-- A1 总览组件改为数据主导布局：移除品牌标题，突出当前背景游戏的累计游玩时间，并以胶囊展示近 14 天游玩时长。
+## What's new
 
-### 优化与体验
-
-- A1 左侧统计与右侧最近游玩卡片底边对齐，并统一距底部平台栏 14pt；中文四位数不再显示千位分隔符。
-
-### 代码质量
-
-- 移除 A1 布局实验变体与演示启动代码。
-
+- Choose platforms independently for each customizable extra-large or medium widget. Try a layout on your desktop before adding it.
+- A1 now fits the Recently Played panel to its covers. Hide it or show up to five games, and toggle 14-day stats and background rotation separately.
+- Use your default browser or a private session for Nintendo and PlayStation sign-in. Sign in again directly from the platform page when a session expires.
+- Chinese number formatting now omits thousands separators. Existing widgets stay in place.
 </pre></body></html>
 ]]></description>
-            <enclosure url="https://github.com/Acerola-1/Hourcade/releases/download/v1.4.0/Hourcade-v1.4.0.zip" length="20136078" type="application/octet-stream" sparkle:edSignature="D5qXvVC6PC2SJ3jeeYU2oqqJB+AZQvz5tZYNP0ullEEvdO9g8/SCjS4VFuAro9tflJm4ybVRflN8yRL4cFyLAQ=="/>
+            <enclosure url="https://github.com/Acerola-1/Hourcade/releases/download/v1.4.1/Hourcade-v1.4.1.zip" length="20550182" type="application/octet-stream" sparkle:edSignature="JiNHuVIZLKJWngU8i9oobOOA6zrxmcpABgIQCwVIPhKrlkkIEsUKnr2ujWPuywPnkuon/v5VmDLTMiECDTGgBg=="/>
         </item>
     </channel>
 </rss>
