@@ -21,6 +21,7 @@ enum L10n {
     static let languageKey = "preferredLanguage"
     static let themeKey = "preferredTheme"
     nonisolated(unsafe) static let defaults: UserDefaults = {
+        if DemoLibrary.enabled { return .standard }
         guard let group = Bundle.main.object(forInfoDictionaryKey: "HourcadeAppGroup") as? String,
               let defaults = UserDefaults(suiteName: group) else {
             fatalError("Missing Hourcade App Group configuration")
@@ -55,11 +56,15 @@ enum L10n {
         return bundle.localizedString(forKey: key, value: key, table: table)
     }
 
+    // Foundation 传入中文 locale 时也会给 %lld 等占位符添加千分位。
+    // 译文仍由语言偏好决定，中文只关闭 printf 的本地化数字分组。
+    private static var formatLocale: Locale? { language == .simplifiedChinese ? nil : locale }
+
     static func format(_ key: String, _ arguments: CVarArg...) -> String {
-        String(format: tr(key), locale: locale, arguments: arguments)
+        String(format: tr(key), locale: formatLocale, arguments: arguments)
     }
 
     static func widget(_ key: String, _ arguments: CVarArg...) -> String {
-        String(format: tr(key, table: "Widgets"), locale: locale, arguments: arguments)
+        String(format: tr(key, table: "Widgets"), locale: formatLocale, arguments: arguments)
     }
 }

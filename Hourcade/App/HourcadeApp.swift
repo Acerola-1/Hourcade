@@ -8,6 +8,10 @@ struct HourcadeApp: App {
     @AppStorage(L10n.themeKey, store: L10n.defaults) private var theme: AppTheme = .system
 
     init() {
+        if DemoLibrary.enabled {
+            L10n.defaults.register(defaults: [L10n.languageKey: "zh-Hans"])
+            return
+        }
         // 启动 Sparkle：startingUpdater 已开启，这里只需让单例活起来。
         _ = UpdateService.shared
         // 匿名心跳：启动时检查一次，并挂上周期计时器（覆盖长期驻留菜单栏的情况）。
@@ -27,10 +31,10 @@ struct HourcadeApp: App {
                 .environment(\.locale, L10n.locale)
                 .preferredColorScheme(L10n.colorScheme)
         }
-        .defaultSize(width: 1040, height: 760)
+        .defaultSize(width: 1090, height: 800)
         .restorationBehavior(.disabled)
 
-        MenuBarExtra("Hourcade", systemImage: "gamecontroller.fill") {
+        MenuBarExtra("Hourcade", systemImage: "gamecontroller.fill", isInserted: .constant(!DemoLibrary.enabled)) {
             MenuBarContent()
         }
         .menuBarExtraStyle(.menu)

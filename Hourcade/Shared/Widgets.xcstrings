@@ -1,6 +1,57 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "Hour unit": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "h"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "小时"
+          }
+        }
+      }
+    },
+    "%1$@ hours": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@h"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 小时"
+          }
+        }
+      }
+    },
+    "Played %1$@ games": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ played"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "玩过 %1$@ 款"
+          }
+        }
+      }
+    },
     "%1$@ games": {
       "extractionState": "manual",
       "localizations": {
@@ -35,6 +86,23 @@
         }
       }
     },
+    "%1$@ played games": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ played games"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 款已玩游戏"
+          }
+        }
+      }
+    },
     "%1$@, %2$@": {
       "extractionState": "manual",
       "localizations": {
@@ -65,6 +133,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$d / %2$d"
+          }
+        }
+      }
+    },
+    "%1$d more platforms": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$d more platforms"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "另外 %1$d 个平台"
           }
         }
       }
@@ -139,6 +224,57 @@
         }
       }
     },
+    "A1 Overview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A1 Overview"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A1 总览"
+          }
+        }
+      }
+    },
+    "A2 Data overview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A2 Data overview"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A2 数据概览"
+          }
+        }
+      }
+    },
+    "A3 Platforms": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A3 Platforms"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "A3 平台"
+          }
+        }
+      }
+    },
     "Achievements": {
       "extractionState": "manual",
       "localizations": {
@@ -156,6 +292,40 @@
         }
       }
     },
+    "All connected": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All connected"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所有已连接平台"
+          }
+        }
+      }
+    },
+    "Automatic": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Automatic"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自动"
+          }
+        }
+      }
+    },
     "By last played": {
       "extractionState": "manual",
       "localizations": {
@@ -169,6 +339,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "按上次游玩排序"
+          }
+        }
+      }
+    },
+    "Choose a template and platforms for this widget.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose a template and platforms for this widget."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "为此组件选择模板和平台。"
           }
         }
       }
@@ -208,6 +395,40 @@
         }
       }
     },
+    "Custom large widget": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom large widget"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义超大号组件"
+          }
+        }
+      }
+    },
+    "Custom medium widget": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Custom medium widget"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "自定义中号组件"
+          }
+        }
+      }
+    },
     "Data overview": {
       "extractionState": "manual",
       "localizations": {
@@ -225,23 +446,6 @@
         }
       }
     },
-    "FROM YOUR LAST 14 DAYS": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "FROM YOUR LAST 14 DAYS"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "来自你近 14 天的游玩"
-          }
-        }
-      }
-    },
     "FEATURED GAME": {
       "extractionState": "manual",
       "localizations": {
@@ -255,6 +459,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "焦点游戏"
+          }
+        }
+      }
+    },
+    "FROM YOUR LAST 14 DAYS": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "FROM YOUR LAST 14 DAYS"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "来自你近 14 天的游玩"
           }
         }
       }
@@ -310,6 +531,40 @@
         }
       }
     },
+    "Games · mixed scope": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Games · mixed scope"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "游戏数 · 范围不同"
+          }
+        }
+      }
+    },
+    "Hidden": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hidden"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "隐藏"
+          }
+        }
+      }
+    },
     "Hourcade": {
       "extractionState": "manual",
       "localizations": {
@@ -323,6 +578,108 @@
           "stringUnit": {
             "state": "translated",
             "value": "Hourcade"
+          }
+        }
+      }
+    },
+    "KNOWN LAST 14 DAYS": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "KNOWN LAST 14 DAYS"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "近 14 天已知"
+          }
+        }
+      }
+    },
+    "Known": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Known"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已知"
+          }
+        }
+      }
+    },
+    "Known game count": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Known game count"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已知游戏数"
+          }
+        }
+      }
+    },
+    "Known in 14 days: %1$@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Known in 14 days: %1$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "近 14 天已知：%1$@"
+          }
+        }
+      }
+    },
+    "Known last 14 days": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Known last 14 days"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "近 14 天已知"
+          }
+        }
+      }
+    },
+    "Known playtime": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Known playtime"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已知游玩时长"
           }
         }
       }
@@ -395,6 +752,23 @@
         }
       }
     },
+    "Last 14 days: %1$@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last 14 days: %1$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "近 14 天：%1$@"
+          }
+        }
+      }
+    },
     "Last played": {
       "extractionState": "manual",
       "localizations": {
@@ -442,6 +816,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Lv.%lld"
+          }
+        }
+      }
+    },
+    "M1 Overview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "M1 Overview"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "M1 总览"
           }
         }
       }
@@ -633,6 +1024,91 @@
         }
       }
     },
+    "Platform": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Platform"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "平台"
+          }
+        }
+      }
+    },
+    "Platform for game wall": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Platform for game wall"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "游戏墙平台"
+          }
+        }
+      }
+    },
+    "Platform for ranking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Platform for ranking"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "排行平台"
+          }
+        }
+      }
+    },
+    "Platform ranking": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Platform ranking"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "平台排行"
+          }
+        }
+      }
+    },
+    "Platform selection": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Platform selection"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "平台选择"
+          }
+        }
+      }
+    },
     "Platforms": {
       "extractionState": "manual",
       "localizations": {
@@ -701,6 +1177,23 @@
         }
       }
     },
+    "Played games": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Played games"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已玩游戏"
+          }
+        }
+      }
+    },
     "Playing %1$@": {
       "extractionState": "manual",
       "localizations": {
@@ -714,6 +1207,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "正在玩 %1$@"
+          }
+        }
+      }
+    },
+    "Recent games": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recent games"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "近期游戏"
           }
         }
       }
@@ -735,6 +1245,23 @@
         }
       }
     },
+    "Rotate background": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rotate background"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轮换背景"
+          }
+        }
+      }
+    },
     "Same Games. A Bigger You.": {
       "extractionState": "manual",
       "localizations": {
@@ -748,6 +1275,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "熟悉的游戏，成长的自己。"
+          }
+        }
+      }
+    },
+    "Select or connect platforms": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Select or connect platforms"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "选择或连接平台"
+          }
+        }
+      }
+    },
+    "Selected platforms": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected platforms"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "指定平台"
+          }
+        }
+      }
+    },
+    "Show 14-day statistics": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Show 14-day statistics"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "显示近 14 天统计"
           }
         }
       }
@@ -800,6 +1378,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "Switch 游戏墙"
+          }
+        }
+      }
+    },
+    "Template": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Template"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "模板"
           }
         }
       }

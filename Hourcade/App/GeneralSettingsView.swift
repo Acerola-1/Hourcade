@@ -71,39 +71,17 @@ struct GeneralSettingsView: View {
     @Environment(\.locale) private var locale
     @AppStorage(L10n.languageKey, store: L10n.defaults) private var language: AppLanguage = .system
     @AppStorage(L10n.themeKey, store: L10n.defaults) private var theme: AppTheme = .system
+    @AppStorage(BrowserAuthorizationPreference.key, store: L10n.defaults) private var browserAuthorization = BrowserAuthorizationPreference.Mode.system.rawValue
     @ObservedObject private var updater = UpdateService.shared
     @State private var cacheBytes: Int64?
     @State private var cacheFiles = 0
     @State private var isClearing = false
-    @State private var launchAtLogin = LaunchAtLogin.isEnabled
+    @State private var launchAtLogin = DemoLibrary.enabled ? false : LaunchAtLogin.isEnabled
     @State private var launchAtLoginError: String?
 
     var body: some View {
         let _ = locale
-        PageShell(title: L10n.tr("常规设置"), eyebrow: L10n.tr("偏好设置"), subtitle: L10n.tr("这些选项同时应用于 Hourcade 和桌面小组件。")) {
-            SettingsPanel(title: L10n.tr("登录时启动")) {
-                Toggle(isOn: $launchAtLogin) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(L10n.tr("开机后在菜单栏静默运行"))
-                            .font(.subheadline.weight(.medium))
-                        Text(L10n.tr("Hourcade 驻留菜单栏并定时同步组件数据，不占用 Dock；随时可从菜单栏退出。"))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                }
-                .onChange(of: launchAtLogin) { _, enabled in
-                    do {
-                        try LaunchAtLogin.setEnabled(enabled)
-                        launchAtLoginError = nil
-                    } catch {
-                        launchAtLogin = LaunchAtLogin.isEnabled
-                        launchAtLoginError = error.localizedDescription
-                    }
-                }
-                if let launchAtLoginError {
-                    Label(launchAtLoginError, systemImage: "exclamationmark.triangle")
-                        .font(.caption).foregroundStyle(.orange)
-                }
-            }
+        PageShell(title: L10n.tr("常规设置"), showsHeading: false) {
             SettingsPanel(title: L10n.tr("语言")) {
                 Picker(L10n.tr("语言"), selection: $language) {
                     Text(L10n.tr("跟随系统")).tag(AppLanguage.system)
@@ -126,70 +104,112 @@ struct GeneralSettingsView: View {
                 Text(L10n.tr("主题只影响 Hourcade 窗口；桌面小组件跟随系统外观。"))
                     .font(.caption).foregroundStyle(.secondary)
             }
-            SettingsPanel(title: L10n.tr("更新")) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(L10n.format("当前版本 %@", UpdateService.appVersion))
-                            .font(.subheadline.weight(.medium))
-                        Text(L10n.tr("有新版本时，Hourcade 会从 GitHub 下载并校验签名后安装。"))
-                            .font(.caption).foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button(L10n.tr("检查更新")) {
-                        updater.checkForUpdates()
-                    }
-                    .disabled(!updater.canCheckForUpdates)
+            SettingsPanel(title: L10n.tr("浏览器登录")) {
+                Picker(L10n.tr("浏览器登录"), selection: Binding(
+                    get: { BrowserAuthorizationPreference.Mode(rawValue: browserAuthorization) ?? .system },
+                    set: { browserAuthorization = $0.rawValue }
+                )) {
+                    Text(L10n.tr("跟随默认浏览器")).tag(BrowserAuthorizationPreference.Mode.system)
+                    Text(L10n.tr("隐私登录")).tag(BrowserAuthorizationPreference.Mode.privateSession)
                 }
-            }
-            SettingsPanel(title: L10n.tr("缓存")) {
-                HStack {
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(L10n.tr("封面图片"))
-                            .font(.subheadline.weight(.medium))
-                        Text(sizeSummary)
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                    Spacer()
-                    Button {
-                        isClearing = true
-                        Task {
-                            await ArtworkCache.clear()
-                            cacheBytes = 0
-                            cacheFiles = 0
-                            WidgetCenter.shared.reloadAllTimelines()
-                            isClearing = false
-                        }
-                    } label: {
-                        if isClearing {
-                            ProgressView().controlSize(.small)
-                        } else {
-                            Text(L10n.tr("清除"))
-                        }
-                    }
-                    .disabled(isClearing || cacheBytes == 0)
-                }
-                Text(L10n.tr("清除后，封面会在下次同步或启动时重新下载。"))
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                Text(L10n.tr("系统会选择支持认证的浏览器；默认浏览器不支持时可能回退到 Safari。普通模式可能复用登录状态，隐私登录请求独立会话，无法保证使用指定浏览器。"))
                     .font(.caption).foregroundStyle(.secondary)
             }
-            SettingsPanel(title: L10n.tr("隐私")) {
-                Toggle(isOn: Binding(
-                    get: { UsageReporter.shared.isEnabled },
-                    set: { UsageReporter.shared.isEnabled = $0 }
-                )) {
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(L10n.tr("匿名使用数据"))
-                            .font(.subheadline.weight(.medium))
-                        Text(L10n.tr("仅上报匿名心跳（安装 UUID、版本、系统与芯片型号、语言），不含账号信息与游玩内容；关闭后立即停止。"))
-                            .font(.caption).foregroundStyle(.secondary)
+            if DemoLibrary.enabled {
+                Label(L10n.tr("演示版仅使用内置数据，不会登录账号、自动更新或上报使用数据。"), systemImage: "lock.shield")
+                    .foregroundStyle(.secondary)
+            } else {
+                SettingsPanel(title: L10n.tr("登录时启动")) {
+                    Toggle(isOn: $launchAtLogin) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(L10n.tr("开机后在菜单栏静默运行"))
+                                .font(.subheadline.weight(.medium))
+                            Text(L10n.tr("Hourcade 驻留菜单栏并定时同步组件数据，不占用 Dock；随时可从菜单栏退出。"))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                    }
+                    .onChange(of: launchAtLogin) { _, enabled in
+                        do {
+                            try LaunchAtLogin.setEnabled(enabled)
+                            launchAtLoginError = nil
+                        } catch {
+                            launchAtLogin = LaunchAtLogin.isEnabled
+                            launchAtLoginError = error.localizedDescription
+                        }
+                    }
+                    if let launchAtLoginError {
+                        Label(launchAtLoginError, systemImage: "exclamationmark.triangle")
+                            .font(.caption).foregroundStyle(.orange)
+                    }
+                }
+                SettingsPanel(title: L10n.tr("更新")) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(L10n.format("当前版本 %@", UpdateService.appVersion))
+                                .font(.subheadline.weight(.medium))
+                            Text(L10n.tr("有新版本时，Hourcade 会从 GitHub 下载并校验签名后安装。"))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button(L10n.tr("检查更新")) {
+                            updater.checkForUpdates()
+                        }
+                        .disabled(!updater.canCheckForUpdates)
+                    }
+                }
+                SettingsPanel(title: L10n.tr("缓存")) {
+                    HStack {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(L10n.tr("封面图片"))
+                                .font(.subheadline.weight(.medium))
+                            Text(sizeSummary)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button {
+                            isClearing = true
+                            Task {
+                                await ArtworkCache.clear()
+                                cacheBytes = 0
+                                cacheFiles = 0
+                                WidgetCenter.shared.reloadAllTimelines()
+                                isClearing = false
+                            }
+                        } label: {
+                            if isClearing {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Text(L10n.tr("清除"))
+                            }
+                        }
+                        .disabled(isClearing || cacheBytes == 0)
+                    }
+                    Text(L10n.tr("清除后，封面会在下次同步或启动时重新下载。"))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+                SettingsPanel(title: L10n.tr("隐私")) {
+                    Toggle(isOn: Binding(
+                        get: { UsageReporter.shared.isEnabled },
+                        set: { UsageReporter.shared.isEnabled = $0 }
+                    )) {
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(L10n.tr("匿名使用数据"))
+                                .font(.subheadline.weight(.medium))
+                            Text(L10n.tr("仅上报匿名心跳（安装 UUID、版本、系统与芯片型号、语言），不含账号信息与游玩内容；关闭后立即停止。"))
+                                .font(.caption).foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
         }
         .onChange(of: language) { _, _ in
-            WidgetCenter.shared.reloadAllTimelines()
+            if !DemoLibrary.enabled { WidgetCenter.shared.reloadAllTimelines() }
         }
         .task {
+            guard !DemoLibrary.enabled else { return }
             let usage = await ArtworkCache.usage()
             cacheBytes = usage.bytes
             cacheFiles = usage.files

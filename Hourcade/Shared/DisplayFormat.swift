@@ -18,11 +18,10 @@ enum DisplayFormat {
         return L10n.format("%.1f 小时", hours)
     }
 
-    /// Stat-card hours with a decimal and locale grouping: 1,300.6 小时.
-    /// Chinese drops the separator for four-digit values.
+    /// 中文时长不分组，其他语言沿用本地格式。
     static func totalHours(_ minutes: Int) -> String {
         let hours = Double(minutes) / 60
-        let suppress = L10n.locale.identifier.hasPrefix("zh") && abs(hours) < 10_000
+        let suppress = L10n.locale.identifier.hasPrefix("zh")
         return hours.formatted(.number
             .locale(L10n.locale)
             .precision(.fractionLength(1))

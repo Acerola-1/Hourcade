@@ -4,15 +4,27 @@ import AuthenticationServices
 @MainActor
 final class NintendoWebLogin: NSObject, ASWebAuthenticationPresentationContextProviding {
     static let shared = NintendoWebLogin()
-    private var session: ASWebAuthenticationSession?
+    private let defaults: UserDefaults
+    private let makeSession: BrowserAuthenticationSessionFactory
+    private var session: (any BrowserAuthenticationSession)?
     private var activeAttemptID: UUID?
     private var continuation: CheckedContinuation<NintendoAPI.LoginCode, Error>?
+
+    init(
+        defaults: UserDefaults = L10n.defaults,
+        makeSession: @escaping BrowserAuthenticationSessionFactory = makeBrowserAuthenticationSession
+    ) {
+        self.defaults = defaults
+        self.makeSession = makeSession
+        super.init()
+    }
 
     func authorize() async throws -> NintendoAPI.LoginCode {
         let attemptID = UUID()
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
             guard activeAttemptID == nil else { throw NintendoLoginError.alreadyInProgress }
+            let mode = BrowserAuthorizationPreference.read(from: defaults)
             let login = NintendoAPI.makeLoginRequest()
             return try await withCheckedThrowingContinuation { continuation in
                 // Cancellation can arrive between entering the handler and registering this attempt.
@@ -22,9 +34,10 @@ final class NintendoWebLogin: NSObject, ASWebAuthenticationPresentationContextPr
                 }
                 activeAttemptID = attemptID
                 self.continuation = continuation
-                let auth = ASWebAuthenticationSession(
-                    url: login.url,
-                    callbackURLScheme: NintendoAPI.callbackURLScheme
+                let auth = makeSession(
+                    login.url,
+                    NintendoAPI.callbackURLScheme,
+                    self
                 // The system invokes this on its own queue; hop back before touching state.
                 ) { @Sendable [weak self] callbackURL, error in
                     Task { @MainActor [weak self] in
@@ -50,11 +63,7 @@ final class NintendoWebLogin: NSObject, ASWebAuthenticationPresentationContextPr
                         }
                     }
                 }
-                // Non-ephemeral on purpose: Nintendo's account page offers one-tap
-                // account picking when the browser is already signed in, and the
-                // session token this flow yields lasts about two years either way.
-                auth.prefersEphemeralWebBrowserSession = false
-                auth.presentationContextProvider = self
+                auth.prefersEphemeralWebBrowserSession = mode.prefersEphemeralSession
                 session = auth
                 if !auth.start() {
                     finish(attemptID, with: .failure(NintendoLoginError.couldNotStart))

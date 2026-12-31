@@ -57,10 +57,6 @@ enum PSNAPI {
         let refresh_token: String?
     }
 
-    private struct OAuthFailure: Decodable {
-        let error: String?
-    }
-
     private struct GamesResponse: Decodable {
         let titles: [GameDTO]
         let totalItemCount: Int
@@ -119,6 +115,11 @@ enum PSNAPI {
             ], session: session)
         } else {
             throw PSNError.missingSession
+        }
+
+        // 首次授权必须有可保存的新凭据，不能用旧账号令牌配合新账号快照。
+        if accessCode != nil, nonempty(tokens.refresh_token) == nil {
+            throw PSNError.missingRefreshToken
         }
 
         try Task.checkCancellation()
@@ -352,18 +353,17 @@ enum PSNAPI {
     ) async throws -> T {
         let (data, http) = try await Self.data(for: request, session: session)
         guard (200..<300).contains(http.statusCode) else {
-            if isTokenRequest, http.statusCode == 400,
-               let failure = try? JSONDecoder().decode(OAuthFailure.self, from: data),
-               failure.error == "invalid_grant" || failure.error == "invalid_token" {
-                throw PSNError.expiredSession
-            }
+            let failure = AccountRequestFailure(stage: isTokenRequest ? .psnToken : .psnData,
+                                                status: http.statusCode, data: data)
+            failure.log()
+            if failure.rejectedCredential { throw PSNError.expiredSession }
             throw responseError(http.statusCode)
         }
         guard let value = try? JSONDecoder().decode(T.self, from: data) else { throw PSNError.badResponse }
         return value
     }
 
-    private static func responseError(_ status: Int) -> PSNError {
+    static func responseError(_ status: Int) -> PSNError {
         switch status {
         case 401: .expiredSession
         case 403: .privateLibrary
@@ -510,6 +510,7 @@ private struct FlexibleInt: Decodable, Sendable {
 /// fetches one row at a time so syncing never depends on this.
 actor PSNTrophyStore {
     static let shared = PSNTrophyStore()
+    private static let sessionKey = "psnTrophyCacheSession"
 
     struct Entry: Codable, Sendable {
         let bronze: Int
@@ -525,30 +526,93 @@ actor PSNTrophyStore {
 
     private var cache: [String: Entry]?
     private var token: (value: String, fetchedAt: Date)?
+    private var revision = 0
+    private var cacheSession: UUID?
+    private var sessionPending: Bool
+    private var previousSession: (id: UUID?, pending: Bool)?
+    private let defaults: UserDefaults
+    private let directory: URL?
+    private let loadToken: @Sendable () async -> String?
+    private let loadTrophies: @Sendable (String, String) async -> Entry?
 
-    private static var file: URL? {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
-            .first?.appending(path: "Hourcade/psn-trophies.json")
+    init(
+        defaults: UserDefaults = .standard,
+        directory: URL? = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+            .first?.appending(path: "Hourcade", directoryHint: .isDirectory),
+        loadToken: @escaping @Sendable () async -> String? = {
+            await PSNAPI.accessToken(savedRefreshToken: KeychainSecret.read("psn.refreshToken"))
+        },
+        loadTrophies: @escaping @Sendable (String, String) async -> Entry? = { titleId, accessToken in
+            let session = URLSession(configuration: .ephemeral)
+            defer { session.invalidateAndCancel() }
+            guard let result = await PSNAPI.titleTrophies(titleId: titleId, accessToken: accessToken, session: session) else { return nil }
+            return Entry(bronze: result.bronze, silver: result.silver, gold: result.gold,
+                         platinum: result.platinum, defined: result.defined,
+                         progress: result.progress, fetchedAt: .now)
+        }
+    ) {
+        self.defaults = defaults
+        self.directory = directory
+        let storedSession = defaults.dictionary(forKey: Self.sessionKey)
+        self.cacheSession = (storedSession?["id"] as? String).flatMap(UUID.init(uuidString:))
+        self.sessionPending = storedSession?["pending"] as? Bool ?? false
+        self.loadToken = loadToken
+        self.loadTrophies = loadTrophies
     }
 
-    func summary(titleId: String) async -> Entry? {
-        await loadFromDisk()
+    private var file: URL? {
+        let name = cacheSession.map { "psn-trophies-\($0.uuidString).json" } ?? "psn-trophies.json"
+        return directory?.appending(path: name)
+    }
+
+    /// 新授权使用新分区，保留原账号缓存；迟到的旧请求不能写入新分区。
+    func beginNewSession() {
+        previousSession = (cacheSession, sessionPending)
+        revision += 1
+        token = nil
+        cache = [:]
+        let session = UUID()
+        cacheSession = session
+        sessionPending = true
+        persistSession()
+    }
+
+    /// 钥匙串写入失败时恢复原分区；任何已在途请求仍按旧 revision 丢弃。
+    func restorePreviousSession() {
+        guard let previousSession else { return }
+        cacheSession = previousSession.id
+        sessionPending = previousSession.pending
+        self.previousSession = nil
+        cache = nil
+        token = nil
+        persistSession()
+    }
+
+    /// 仅在新账号快照成功落盘后恢复奖杯查询；普通同步不会清除现有缓存。
+    func activateSession() {
+        guard sessionPending else { return }
+        sessionPending = false
+        previousSession = nil
+        persistSession()
+    }
+
+    private func persistSession() {
+        var state: [String: Any] = ["pending": sessionPending]
+        if let cacheSession { state["id"] = cacheSession.uuidString }
+        defaults.set(state, forKey: Self.sessionKey)
+    }
+
+    func summary(titleId: String, cacheOnly: Bool) async -> Entry? {
+        guard !sessionPending else { return nil }
+        let currentRevision = revision
+        loadFromDisk()
+        if cacheOnly { return cache?[titleId] }
         if let entry = cache?[titleId], Date().timeIntervalSince(entry.fetchedAt) < 86_400 {
             return entry
         }
-        guard let accessToken = await currentToken() else { return nil }
-        let session = URLSession(configuration: .ephemeral)
-        defer { session.invalidateAndCancel() }
-        guard let result = await PSNAPI.titleTrophies(titleId: titleId, accessToken: accessToken, session: session) else { return nil }
-        let entry = Entry(
-            bronze: result.bronze,
-            silver: result.silver,
-            gold: result.gold,
-            platinum: result.platinum,
-            defined: result.defined,
-            progress: result.progress,
-            fetchedAt: .now
-        )
+        guard let accessToken = await currentToken(), currentRevision == revision else { return nil }
+        guard let entry = await loadTrophies(titleId, accessToken),
+              currentRevision == revision else { return nil }
         cache?[titleId] = entry
         persist()
         return entry
@@ -556,6 +620,7 @@ actor PSNTrophyStore {
 
     /// Synchronous disk-cache reads for building the widget snapshot; no network.
     func cachedSnapshotProgress(titleIds: [String]) -> (byTitle: [String: [Int]], earned: Int, defined: Int, platinum: Int) {
+        guard !sessionPending else { return ([:], 0, 0, 0) }
         loadFromDisk()
         var byTitle: [String: [Int]] = [:]
         var earned = 0
@@ -574,14 +639,16 @@ actor PSNTrophyStore {
 
     private func currentToken() async -> String? {
         if let token, Date().timeIntervalSince(token.fetchedAt) < 3_000 { return token.value }
-        guard let value = await PSNAPI.accessToken(savedRefreshToken: KeychainSecret.read("psn.refreshToken")) else { return nil }
+        let currentRevision = revision
+        guard let value = await loadToken() else { return nil }
+        guard currentRevision == revision else { return nil }
         token = (value, .now)
         return value
     }
 
     private func loadFromDisk() {
         guard cache == nil else { return }
-        guard let file = Self.file, let data = try? Data(contentsOf: file) else {
+        guard let file, let data = try? Data(contentsOf: file) else {
             cache = [:]
             return
         }
@@ -589,7 +656,7 @@ actor PSNTrophyStore {
     }
 
     private func persist() {
-        guard let file = Self.file, let cache, let data = try? JSONEncoder().encode(cache) else { return }
+        guard let file, let cache, let data = try? JSONEncoder().encode(cache) else { return }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: file, options: .atomic)
     }
@@ -608,14 +675,16 @@ private final class StopRedirect: NSObject, URLSessionTaskDelegate, @unchecked S
     }
 }
 
-private enum PSNError: LocalizedError {
+enum PSNError: LocalizedError {
     case missingSession, expiredSession, privateLibrary
+    case missingRefreshToken
     case rateLimited, unavailable, serviceUnavailable, badResponse, requestFailed, incompleteLibrary
     case invalidCallback, authorizationRejected, missingCode
 
     var errorDescription: String? {
         switch self {
         case .missingSession: L10n.tr("请先登录 PlayStation 账号")
+        case .missingRefreshToken: L10n.tr("PlayStation 未返回可保存的登录凭据，请重新登录")
         case .expiredSession: L10n.tr("PlayStation 会话已过期或无效，请重新登录")
         case .privateLibrary: L10n.tr("无法访问 PSN 游戏列表，请检查账号的隐私设置或访问权限")
         case .rateLimited: L10n.tr("PSN 请求过于频繁，请稍后重试")

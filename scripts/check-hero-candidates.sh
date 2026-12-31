@@ -7,5 +7,6 @@ swiftc -swift-version 6 -module-cache-path "$check_dir/modules" \
   -o "$check_dir/check" \
   "$repo_root/Hourcade/Shared/GameSnapshot.swift" \
   "$repo_root/Hourcade/Shared/PlatformSnapshots.swift" \
+  "$repo_root/Hourcade/Shared/WidgetOptions.swift" \
   "$repo_root/tests/HeroCandidateScenarios.swift"
 "$check_dir/check"
