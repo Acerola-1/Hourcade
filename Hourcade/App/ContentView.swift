@@ -1,4 +1,5 @@
 import SwiftUI
+import WidgetKit
 
 private extension AggregateStyle {
     var previewSize: CGSize {
@@ -17,32 +18,62 @@ struct WidgetPreviewPage: View {
     @State private var selectedID: String?
     @State private var paused = false
     @State private var instructions = false
-    @State private var background = 0
+    @State private var systemAppearance = NSApplication.shared.effectiveAppearance
     @State private var sources = WidgetSnapshots(steam: nil, nintendo: nil, playStation: nil)
     @State private var rendered: [AggregateStyle: WidgetResolvedContent] = [:]
     @State private var optionsByStyle: [AggregateStyle: WidgetDisplayOptions] = [:]
+    @State private var savedByStyle: [AggregateStyle: WidgetDisplayOptions] = [:]
     @State private var configuring = false
+    @State private var savedStyle: AggregateStyle?
+    @State private var saveFailed = false
     @State private var previewDate = Date.now
     @State private var panel: NSPanel?
 
     private var choices: [AggregateStyle] { AggregateStyle.allCases.filter { $0.isMedium == style.isMedium } }
     private func options(for target: AggregateStyle) -> WidgetDisplayOptions {
-        optionsByStyle[target] ?? WidgetDisplayOptions(singlePlatform: target.platform)
+        optionsByStyle[target] ?? savedByStyle[target] ?? WidgetDisplayOptions(singlePlatform: target.platform)
     }
 
     private var settings: Binding<WidgetDisplayOptions> {
         Binding(get: { options(for: style) }, set: { value in
-            // 已有对应模板时直接切到该模板，避免 A4 和 A5 同时变成同一游戏墙。
-            let target = value.singlePlatform.flatMap { platform in
-                choices.first { $0.platform == platform }
-            } ?? style
-            optionsByStyle[target] = value
-            rendered[target] = value.resolve(sources, at: previewDate)
-            if target != style { style = target }
+            savedStyle = nil
+            optionsByStyle[style] = value
+            rendered[style] = value.resolve(sources, at: previewDate)
             selectedID = nil
             paused = false
             panel?.close()
         })
+    }
+
+    private var saved: WidgetDisplayOptions {
+        savedByStyle[style] ?? WidgetDisplayOptions(singlePlatform: style.platform)
+    }
+
+    private var editable: Bool { style.platform == nil && !DemoLibrary.enabled }
+    private var hasChanges: Bool { editable && options(for: style) != saved }
+    private var scope: String {
+        if let platform = style.platform { return platform.title }
+        switch options(for: style).selection {
+        case .all: return L10n.widget("All connected")
+        case .selected(let ids):
+            let titles = GamePlatform.allCases.filter(ids.contains).map(\.title)
+            return titles.isEmpty ? L10n.tr("未选择平台") : titles.joined(separator: " · ")
+        }
+    }
+
+    private func save() {
+        guard hasChanges else { return }
+        let value = options(for: style)
+        do {
+            try value.save(for: style, in: L10n.defaults)
+            savedByStyle[style] = value
+            optionsByStyle[style] = nil
+            configuring = false
+            savedStyle = style
+            WidgetCenter.shared.reloadTimelines(ofKind: style.liveWidgetKind)
+        } catch {
+            saveFailed = true
+        }
     }
 
     // 读取和汇总整库只在数据、样式或筛选变化时执行，避免轮换或鼠标事件重复排序。
@@ -96,12 +127,6 @@ struct WidgetPreviewPage: View {
                     }
                     .labelsHidden().pickerStyle(.segmented).frame(width: 184)
                     Spacer()
-                    Button { configuring.toggle() } label: {
-                        Label(L10n.tr("配置预览"), systemImage: "slider.horizontal.3")
-                    }
-                    .popover(isPresented: $configuring) {
-                        WidgetPreviewSettings(style: style, options: settings)
-                    }
                     Button { instructions.toggle() } label: {
                         Label(L10n.tr("如何添加"), systemImage: "questionmark.circle")
                     }
@@ -109,12 +134,40 @@ struct WidgetPreviewPage: View {
                     Button { configuring = false; showPanel() } label: {
                         Label(L10n.tr("桌面试摆"), systemImage: "macwindow.on.rectangle")
                     }
-                    .buttonStyle(.borderedProminent)
                     .help(L10n.tr("保持窗口打开即可拖动试摆，移入指针可关闭。"))
+                    if style.platform == nil {
+                        Button { configuring.toggle() } label: {
+                            Label(L10n.tr(editable ? "组件设置" : "配置预览"), systemImage: "slider.horizontal.3")
+                        }
+                        .buttonStyle(.borderedProminent)
+                        .popover(isPresented: $configuring) {
+                            WidgetSettings(style: style, options: settings, changed: hasChanges, cancel: {
+                                settings.wrappedValue = saved
+                                configuring = false
+                            }, save: save)
+                        }
+                    }
                 }
                 stage
+                if editable {
+                    HStack(spacing: 10) {
+                        Label(scope, systemImage: "rectangle.on.rectangle")
+                            .lineLimit(1).help(scope)
+                        Spacer()
+                        if hasChanges {
+                            Text(L10n.tr("尚未保存")).foregroundStyle(.secondary)
+                            Button(L10n.tr("撤销")) { settings.wrappedValue = saved }
+                            Button(L10n.format("保存到 %@", style.letter), action: save)
+                                .buttonStyle(.borderedProminent)
+                        } else if savedStyle == style {
+                            Label(L10n.format("已保存到 %@，等待桌面刷新", style.letter), systemImage: "checkmark.circle")
+                        }
+                    }
+                    .font(.callout)
+                    .frame(minHeight: 24)
+                }
                 HStack(spacing: 10) {
-                    Text("\(style.letter)  \(previewTitle(style))").font(.title3.bold())
+                    Text("\(style.letter)  \(style.title)").font(.title3.bold())
                     if rotates {
                         ForEach(candidates.prefix(5), id: \.identity) { item in
                             Button {
@@ -139,18 +192,12 @@ struct WidgetPreviewPage: View {
                         }
                     }
                     Spacer(minLength: 0)
-                    Picker(L10n.tr("预览背景"), selection: $background) {
-                        Text(L10n.tr("暮色")).tag(0)
-                        Text(L10n.tr("浅色")).tag(1)
-                        Text(L10n.tr("深色")).tag(2)
-                    }
-                    .labelsHidden().frame(width: 102)
                 }
                 if !resolved.snapshot.hasData {
                     if case .selected = options(for: style).selection, style.platform == nil {
                         Button(L10n.tr("选择展示平台")) { configuring = true }
                     } else {
-                        Button { navigate(targetStyle) } label: {
+                        Button { navigate(style) } label: {
                             Label(L10n.tr("连接账号"), systemImage: "person.badge.plus")
                         }
                     }
@@ -164,7 +211,7 @@ struct WidgetPreviewPage: View {
                                     .aspectRatio(option.previewSize, contentMode: .fit)
                                     .overlay(RoundedRectangle(cornerRadius: 6).inset(by: -3)
                                         .stroke(option == style ? Color.accentColor : .clear, lineWidth: 2))
-                                Text("\(option.letter)  \(previewTitle(option))")
+                                Text("\(option.letter)  \(option.title)")
                                     .font(.callout.weight(option == style ? .semibold : .regular))
                                     .foregroundStyle(option == style ? .primary : .secondary)
                                     .lineLimit(1).minimumScaleFactor(0.8)
@@ -173,7 +220,7 @@ struct WidgetPreviewPage: View {
                             .accessibilityElement(children: .ignore)
                         }
                         .buttonStyle(.plain)
-                        .accessibilityLabel("\(option.letter) \(previewTitle(option))")
+                        .accessibilityLabel("\(option.letter) \(option.title)")
                         .accessibilityAddTraits(option == style ? .isSelected : [])
                     }
                 }
@@ -183,7 +230,21 @@ struct WidgetPreviewPage: View {
             .padding(.horizontal, 26).padding(.vertical, 20)
         }
         .navigationTitle(L10n.tr("桌面组件"))
-        .onAppear { remember(style) }
+        .onAppear {
+            if !DemoLibrary.enabled {
+                for item in AggregateStyle.allCases {
+                    savedByStyle[item] = .saved(for: item, in: L10n.defaults)
+                }
+            }
+            reloadPreviews()
+            remember(style)
+        }
+        .alert(L10n.tr("保存失败，请重试"), isPresented: $saveFailed) {}
+        .task(id: savedStyle) {
+            guard savedStyle != nil else { return }
+            do { try await Task.sleep(for: .seconds(5)) } catch { return }
+            savedStyle = nil
+        }
         .onChange(of: style) { _, next in remember(next) }
         .onReceive(NotificationCenter.default.publisher(for: SteamWidgetStore.didChange)) { _ in
             reloadPreviews()
@@ -201,23 +262,13 @@ struct WidgetPreviewPage: View {
         .onDisappear { panel?.close() }
     }
 
-    private func previewTitle(_ option: AggregateStyle) -> String {
-        guard let chosen = options(for: option).singlePlatform, chosen != option.platform else { return option.title }
-        return choices.first { $0.platform == chosen }?.title ?? chosen.title
-    }
-
-    private var targetStyle: AggregateStyle {
-        guard let target = options(for: style).singlePlatform else { return style }
-        return SyncCoordinator.shared.directory[target]?.gallery ?? style
-    }
-
     private var previewURL: URL {
         if options(for: style).singlePlatform == nil,
            case .selected = options(for: style).selection,
            let url = WidgetDisplayOptions.platformsURL(resolved.snapshot.connectedPlatforms.map(\.platform)) {
             return url
         }
-        return targetStyle.widgetURL
+        return style.widgetURL
     }
 
     private func remember(_ choice: AggregateStyle) {
@@ -234,14 +285,9 @@ struct WidgetPreviewPage: View {
 
     private var stage: some View {
         ZStack {
-            if background == 0 {
-                MeshGradient(width: 3, height: 3,
-                             points: [[0,0],[0.5,0],[1,0],[0,0.6],[0.5,0.35],[1,0.65],[0,1],[0.5,1],[1,1]],
-                             colors: [.indigo, .blue, .cyan, .purple, .pink.opacity(0.6), .orange.opacity(0.7),
-                                      WidgetPalette.ink, .indigo, .purple])
-            } else {
-                (background == 1 ? Color(white: 0.9) : Color(white: 0.13))
-            }
+            // 预览模拟桌面，即使窗口单独指定了外观，也跟随 macOS。
+            Color(white: systemAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? 0.13 : 0.9)
+                .onReceive(NSApplication.shared.publisher(for: \.effectiveAppearance)) { systemAppearance = $0 }
             WidgetRendering(style: style, content: content)
                 .aspectRatio(style.previewSize, contentMode: .fit)
                 .frame(maxWidth: style.previewSize.width, maxHeight: style.previewSize.height)
@@ -260,13 +306,20 @@ struct WidgetPreviewPage: View {
             Text("1.  " + L10n.tr("右键点按桌面空白处，选择“编辑小组件”。"))
             Text("2.  " + L10n.tr("搜索 Hourcade。"))
             Text("3.  " + L10n.format("找到“%@”，拖到桌面。", "\(style.letter) \(style.title)"))
-            Text(L10n.tr("如需更改平台或显示选项，请添加“自定义超大号组件”或“自定义中号组件”，再右键选择“编辑小组件”。"))
-                .foregroundStyle(.secondary)
+            if editable {
+                Text(L10n.format("已有经典 %@？点“组件设置”后保存，无需重新添加。", style.letter))
+            }
+            if !DemoLibrary.enabled {
+                Divider()
+                Text(L10n.tr("同款组件想显示不同平台？")).font(.headline)
+                Text(L10n.format("添加“%@”，再右键点它，选择带组件名称的编辑项。", L10n.widget(style.isMedium ? "Custom medium widget" : "Custom large widget")))
+                Text(L10n.tr("“编辑小组件…”只打开系统组件库。")).foregroundStyle(.secondary)
+            }
             if DemoLibrary.enabled {
                 Text(L10n.tr("演示版只支持试摆。系统小组件由正式版提供，使用你的真实账号。"))
                     .foregroundStyle(.secondary)
             }
-        }.padding(22).frame(width: 330)
+        }.padding(22).frame(width: 364)
     }
 
     /// 试摆使用独立的临时窗口，不写桌面布局，也不修改 WidgetKit 配置。
@@ -350,49 +403,45 @@ private struct FloatingPreview: View {
     }
 }
 
-/// 预览草稿按样式保存在当前窗口中。桌面实例由系统单独保存。
-private struct WidgetPreviewSettings: View {
+/// 编辑时只更新本窗口的草稿，保存后才通知 WidgetKit。
+private struct WidgetSettings: View {
     let style: AggregateStyle
     @Binding var options: WidgetDisplayOptions
+    let changed: Bool
+    let cancel: () -> Void
+    let save: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text(L10n.tr("配置预览")).font(.headline)
+                Text(DemoLibrary.enabled ? L10n.tr("配置预览") : "\(style.letter)  \(style.title)").font(.headline)
                 Spacer()
                 Button(L10n.tr("恢复默认")) {
                     options = WidgetDisplayOptions(singlePlatform: style.platform)
                 }
                 .buttonStyle(.link)
             }
-            if let original = style.platform {
-                Picker(L10n.tr("展示平台"), selection: Binding(
-                    get: { options.singlePlatform ?? original },
-                    set: { options.singlePlatform = $0 }
-                )) {
-                    ForEach(GamePlatform.allCases) { platform in
-                        Text(platform.title).tag(platform)
-                    }
-                }
-            } else {
-                Picker(L10n.tr("展示平台"), selection: Binding(
-                    get: { options.selection == .all },
-                    set: { options.selection = $0 ? .all : .selected(Set(GamePlatform.allCases)) }
-                )) {
-                    Text(L10n.tr("全部已连接")).tag(true)
-                    Text(L10n.tr("自定义")).tag(false)
-                }.pickerStyle(.segmented)
-                if case let .selected(ids) = options.selection {
-                    ForEach(GamePlatform.allCases) { platform in
-                        Toggle(isOn: Binding(get: { ids.contains(platform) }, set: { enabled in
-                            var selected = ids
-                            if enabled { selected.insert(platform) } else { selected.remove(platform) }
-                            options.selection = .selected(selected)
-                        })) {
-                            HStack(spacing: 8) {
-                                AccountPlatformMark(platform: platform, size: 20)
-                                Text(platform.title)
-                            }
+            Text(DemoLibrary.enabled ? L10n.tr("演示版只支持试摆。系统小组件由正式版提供，使用你的真实账号。")
+                 : L10n.format("保存后更新所有经典 %@，不影响自定义组件。", style.letter))
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+            Picker(L10n.tr("展示平台"), selection: Binding(
+                get: { options.selection == .all },
+                set: { options.selection = $0 ? .all : .selected(Set(GamePlatform.allCases)) }
+            )) {
+                Text(L10n.tr("全部已连接")).tag(true)
+                Text(L10n.widget("Selected platforms")).tag(false)
+            }.pickerStyle(.segmented)
+            if case let .selected(ids) = options.selection {
+                ForEach(GamePlatform.allCases) { platform in
+                    Toggle(isOn: Binding(get: { ids.contains(platform) }, set: { enabled in
+                        var selected = ids
+                        if enabled { selected.insert(platform) } else { selected.remove(platform) }
+                        options.selection = .selected(selected)
+                    })) {
+                        HStack(spacing: 8) {
+                            AccountPlatformMark(platform: platform, size: 20)
+                            Text(platform.title)
                         }
                     }
                 }
@@ -411,10 +460,18 @@ private struct WidgetPreviewSettings: View {
                 Toggle(L10n.tr("显示近 14 天统计"), isOn: $options.showsFortnightStats)
                 Toggle(L10n.tr("轮换背景"), isOn: $options.rotatesBackground)
             }
-            Text(L10n.tr("预览不会改动桌面。右键点按自定义组件即可编辑。"))
-                .font(.caption).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            if !DemoLibrary.enabled {
+                Divider()
+                HStack {
+                    Spacer()
+                    Button(L10n.tr("取消"), action: cancel)
+                    Button(L10n.format("保存到 %@", style.letter), action: save)
+                        .buttonStyle(.borderedProminent)
+                        .disabled(!changed)
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
         }
-        .padding(18).frame(width: 320)
+        .padding(18).frame(width: 350)
     }
 }

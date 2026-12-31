@@ -9,6 +9,24 @@ struct WidgetIntentScenarios {
         sources.progress = DemoLibrary.progress(steam: true, psn: true)
         let entities = try await WidgetPlatformQuery().suggestedEntities()
         precondition(entities.map(\.id) == GamePlatform.allCases.map(\.rawValue))
+        let suite = "HourcadeWidgetTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let draft = WidgetDisplayOptions(selection: .selected([.steam, .nintendo]), recentCount: .two,
+                                         showsFortnightStats: false, rotatesBackground: false)
+        _ = draft.resolve(sources, at: now)
+        precondition(WidgetDisplayOptions.saved(for: .heroNoValue, in: defaults) == WidgetDisplayOptions())
+        try draft.save(for: .heroNoValue, in: defaults)
+        let saved = WidgetDisplayOptions.saved(for: .heroNoValue, in: UserDefaults(suiteName: suite)!)
+        precondition(saved == draft)
+        let card = CardEntry(date: now, style: .heroNoValue, content: saved.resolve(sources, at: now))
+        precondition(card.timeline().entries.count == 1)
+        precondition(card.content.snapshot.connectedPlatforms.map(\.platform) == [.steam, .nintendo])
+        for style in AggregateStyle.allCases where style != .heroNoValue {
+            precondition(WidgetDisplayOptions.saved(for: style, in: defaults) == WidgetDisplayOptions(singlePlatform: style.platform))
+        }
+        try WidgetDisplayOptions().save(for: .heroNoValue, in: defaults)
+        precondition(defaults.data(forKey: AggregateStyle.heroNoValue.liveWidgetKind) == nil)
         let a = LargeWidgetIntent()
         let b = LargeWidgetIntent()
         precondition(a.options.selection == .all && a.options.recentCount == .automatic)
@@ -80,6 +98,6 @@ struct WidgetIntentScenarios {
                 precondition(destination.flatMap { AggregateStyle(widgetURL: $0) }?.platform?.rawValue == entity.id)
             }
         }
-        print("通过：AppIntent 默认值、双实例独立筛选、空集合、未知来源、断开重连、日期来源、进度隔离、固定时刻预览、游戏墙及迷你排行切换。")
+        print("通过：经典款草稿隔离、保存与恢复、按样式筛选、AppIntent 默认值、双实例独立筛选、空集合、未知来源、断开重连、日期来源、进度隔离、固定时刻预览、游戏墙及迷你排行切换。")
     }
 }
