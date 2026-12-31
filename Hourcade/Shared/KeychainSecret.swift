@@ -26,6 +26,7 @@ enum KeychainSecret {
     }
 
     static func read(_ account: String) -> String? {
+        guard !DemoLibrary.enabled else { return nil }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -40,6 +41,7 @@ enum KeychainSecret {
     }
 
     static func save(_ value: String, for account: String) throws {
+        guard !DemoLibrary.enabled else { throw Failure.save(errSecAuthFailed) }
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,

@@ -1,4 +1,5 @@
 import Foundation
+import CryptoKit
 import ImageIO
 import UniformTypeIdentifiers
 
@@ -66,7 +67,7 @@ enum SteamAPI {
         let player_level: Int?
     }
 
-    static func load(account: String, key: String) async throws -> SteamLibrary {
+    static func load(account: String, key: String, previousPlayer: SteamPlayer? = nil) async throws -> SteamLibrary {
         let steamID = try await resolveSteamID(account, key: key)
         async let profile: PlayersEnvelope? = try? get(
             "/ISteamUser/GetPlayerSummaries/v2/",
@@ -88,12 +89,22 @@ enum SteamAPI {
             key: key,
             parameters: ["steamid": steamID, "count": "100"]
         )
-        let all = (owned.response.games ?? []).map {
-            SteamGame(id: $0.appid, name: $0.name ?? "App \($0.appid)", lifetimeMinutes: $0.playtime_forever ?? 0, fortnightMinutes: $0.playtime_2weeks ?? 0, lastPlayedAt: $0.rtime_last_played)
+        let recentMinutes = Dictionary((recent.response.games ?? []).compactMap { game in
+            game.playtime_2weeks.map { (game.appid, $0) }
+        }, uniquingKeysWith: max)
+        let all = (owned.response.games ?? []).map { game in
+            let minutes = recentMinutes[game.appid] ?? game.playtime_2weeks
+            return SteamGame(id: game.appid, name: game.name ?? "App \(game.appid)",
+                             lifetimeMinutes: game.playtime_forever ?? 0, fortnightMinutes: minutes ?? 0,
+                             lastPlayedAt: game.rtime_last_played, hasLifetimeMinutes: game.playtime_forever != nil,
+                             hasFortnightMinutes: minutes != nil)
         }
-        let names = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0.name) })
-        let latest = (recent.response.games ?? []).map {
-            SteamGame(id: $0.appid, name: $0.name ?? names[$0.appid] ?? "App \($0.appid)", lifetimeMinutes: $0.playtime_forever ?? 0, fortnightMinutes: $0.playtime_2weeks ?? 0, lastPlayedAt: $0.rtime_last_played)
+        let names = Dictionary(all.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
+        let latest = (recent.response.games ?? []).map { game in
+            SteamGame(id: game.appid, name: game.name ?? names[game.appid] ?? "App \(game.appid)",
+                      lifetimeMinutes: game.playtime_forever ?? 0, fortnightMinutes: game.playtime_2weeks ?? 0,
+                      lastPlayedAt: game.rtime_last_played, hasLifetimeMinutes: game.playtime_forever != nil,
+                      hasFortnightMinutes: game.playtime_2weeks != nil)
         }
         let summary = await profile
         let levelSummary = await level
@@ -103,7 +114,9 @@ enum SteamAPI {
             }
             return SteamPlayer(name: dto.personaname, avatarURL: avatarURL, steamID: dto.steamid, level: levelSummary?.response?.player_level, countryCode: dto.loccountrycode, personaState: dto.personastate, playingGame: dto.gameextrainfo)
         }
-        return SteamLibrary(games: all, recent: latest, player: player)
+        // 自定义资料地址可能换人，只在本次解析的稳定 ID 匹配时沿用资料。
+        let fallback = previousPlayer?.steamID == steamID ? previousPlayer : nil
+        return SteamLibrary(games: all, recent: latest, player: player ?? fallback)
     }
 
     private enum ArtworkJob: Sendable {
@@ -165,6 +178,10 @@ enum SteamAPI {
                 return lhs.lifetimeMinutes > rhs.lifetimeMinutes
             }
         ids.append(contentsOf: ordered.prefix(8).map(\.id))
+        // 总览封面按最近日期展示，和近两周时长排名可能不同。
+        let newest = snapshot.library.games.filter { $0.lastPlayedDate != nil }
+            .sorted { ($0.lastPlayedAt ?? 0) > ($1.lastPlayedAt ?? 0) }
+        ids.append(contentsOf: newest.prefix(3).map(\.id))
         if let favorite = snapshot.library.games.filter({ $0.id > 0 })
             .max(by: { $0.lifetimeMinutes < $1.lifetimeMinutes }) {
             ids.append(favorite.id)
@@ -416,21 +433,16 @@ enum SteamAPI {
     }
 
     private static func resolveSteamID(_ raw: String, key: String) async throws -> String {
-        let value = raw.trimmingCharacters(in: .whitespacesAndNewlines)
-        if value.count == 17, value.allSatisfy(\.isNumber) { return value }
-        guard let url = URL(string: value), let host = url.host?.lowercased(),
-              host == "steamcommunity.com" || host == "www.steamcommunity.com"
-        else { throw SteamError.invalidAccount }
-        let parts = url.pathComponents.filter { $0 != "/" }
-        guard parts.count >= 2 else { throw SteamError.invalidAccount }
-        if parts[0] == "profiles", parts[1].count == 17, parts[1].allSatisfy(\.isNumber) {
-            return parts[1]
+        guard let profile = SteamProfile(raw) else { throw SteamError.invalidAccount }
+        let vanity: String
+        switch profile {
+        case .id(let id): return id
+        case .vanity(let name): vanity = name
         }
-        guard parts[0] == "id" else { throw SteamError.invalidAccount }
         let resolved: VanityEnvelope = try await get(
             "/ISteamUser/ResolveVanityURL/v1/",
             key: key,
-            parameters: ["vanityurl": parts[1]]
+            parameters: ["vanityurl": vanity]
         )
         guard resolved.response.success == 1, let id = resolved.response.steamid else {
             throw SteamError.vanityNotFound
@@ -469,11 +481,11 @@ private enum SteamError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .invalidAccount: "请输入 17 位 SteamID 或 steamcommunity.com 个人资料链接"
-        case .vanityNotFound: "无法解析这个 Steam 个人资料链接"
-        case .invalidURL: "无法构造 Steam API 请求"
-        case .invalidResponse: "Steam 返回的数据格式无法读取"
-        case .http(let code): "Steam API 请求失败（HTTP \(code)）；请检查密钥和资料隐私设置"
+        case .invalidAccount: L10n.tr("请输入 17 位 SteamID 或 steamcommunity.com 个人资料链接")
+        case .vanityNotFound: L10n.tr("无法解析这个 Steam 个人资料链接")
+        case .invalidURL: L10n.tr("无法构造 Steam API 请求")
+        case .invalidResponse: L10n.tr("Steam 返回的数据格式无法读取")
+        case .http(let code): L10n.format("Steam API 请求失败（HTTP %lld），请检查密钥和资料隐私设置", code)
         }
     }
 }
@@ -491,14 +503,23 @@ actor SteamAchievementStore {
     }
 
     private var cache: [Int: Entry]?
+    private var owner: String?
+    private let directory: URL?
 
-    private static var file: URL? {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
-            .first?.appending(path: "Hourcade/achievements.json")
+    init(directory: URL? = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)
+        .first?.appending(path: "Hourcade", directoryHint: .isDirectory)) {
+        self.directory = directory
+    }
+
+    // 老缓存没有身份信息，无法可靠归属。保留旧文件，仅复用可确认来源的记录。
+    private var file: URL? {
+        guard let owner else { return nil }
+        let suffix = SHA256.hash(data: Data(owner.utf8)).map { String(format: "%02x", $0) }.joined()
+        return directory?.appending(path: "achievements-\(suffix).json")
     }
 
     func summary(appID: Int, steamID: String, key: String) async -> Entry? {
-        loadFromDisk()
+        loadFromDisk(steamID)
         if let entry = cache?[appID], Date().timeIntervalSince(entry.fetchedAt) < 86_400 {
             return entry
         }
@@ -516,30 +537,32 @@ actor SteamAchievementStore {
               let achievements = envelope.playerstats?.achievements, !achievements.isEmpty
         else { return nil }
         let entry = Entry(earned: achievements.filter { $0.achieved == 1 }.count, total: achievements.count, fetchedAt: .now)
+        guard !Task.isCancelled, owner == steamID else { return nil }
         cache?[appID] = entry
         persist()
         return entry
     }
 
     /// Synchronous disk-cache reads for building the widget snapshot; no network.
-    func cachedSnapshotProgress(appIDs: [Int]) -> (byGame: [String: [Int]], earned: Int, total: Int) {
-        loadFromDisk()
+    func cachedSnapshotProgress(appIDs: [Int], steamID: String?) -> (byGame: [String: [Int]], earned: Int, total: Int) {
+        guard let steamID, !steamID.isEmpty else { return ([:], 0, 0) }
+        loadFromDisk(steamID)
+        let visible = Set(appIDs)
         var byGame: [String: [Int]] = [:]
         var earned = 0
         var total = 0
-        for (appID, entry) in cache ?? [:] where Date().timeIntervalSince(entry.fetchedAt) < 30 * 86_400 {
+        for (appID, entry) in cache ?? [:] where visible.contains(appID) && Date().timeIntervalSince(entry.fetchedAt) < 30 * 86_400 {
             earned += entry.earned
             total += entry.total
-            if appIDs.contains(appID) {
-                byGame[String(appID)] = [entry.earned, entry.total]
-            }
+            byGame[String(appID)] = [entry.earned, entry.total]
         }
         return (byGame, earned, total)
     }
 
-    private func loadFromDisk() {
-        guard cache == nil else { return }
-        guard let file = Self.file, let data = try? Data(contentsOf: file) else {
+    private func loadFromDisk(_ steamID: String) {
+        guard owner != steamID || cache == nil else { return }
+        owner = steamID
+        guard let file, let data = try? Data(contentsOf: file) else {
             cache = [:]
             return
         }
@@ -547,7 +570,7 @@ actor SteamAchievementStore {
     }
 
     private func persist() {
-        guard let file = Self.file, let cache, let data = try? JSONEncoder().encode(cache) else { return }
+        guard let file, let cache, let data = try? JSONEncoder().encode(cache) else { return }
         try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         try? data.write(to: file, options: .atomic)
     }

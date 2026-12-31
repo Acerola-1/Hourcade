@@ -9,7 +9,7 @@ struct PageShell<Content: View>: View {
 
     var body: some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 26) {
+            VStack(alignment: .leading, spacing: 18) {
                 if showsHeading {
                     if let eyebrow {
                         Text(eyebrow.uppercased())
@@ -24,9 +24,9 @@ struct PageShell<Content: View>: View {
                 }
                 content
             }
-            .frame(maxWidth: 680, alignment: .leading)
+            .frame(maxWidth: 860, alignment: .leading)
             .frame(maxWidth: .infinity)
-            .padding(34)
+            .padding(.horizontal, 28).padding(.vertical, 20)
         }
         .navigationTitle(title)
     }
@@ -42,7 +42,8 @@ struct SettingsPanel<Content: View>: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(22)
-        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 18))
+        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.quaternary))
     }
 }
 
@@ -100,7 +101,8 @@ struct StatsRow: View {
             }
         }
         .padding(.vertical, 18)
-        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 18))
+        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.quaternary))
     }
 }
 
@@ -124,7 +126,8 @@ struct TrophyCountRow: View {
         }
         .padding(.vertical, 14)
         .padding(.horizontal, 22)
-        .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 18))
+        .background(.background.secondary, in: RoundedRectangle(cornerRadius: 16))
+        .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.quaternary))
     }
 
     private func trophy(_ label: String, count: Int, color: Color) -> some View {
@@ -132,7 +135,7 @@ struct TrophyCountRow: View {
             Image(systemName: "trophy.fill")
                 .font(.subheadline)
                 .foregroundStyle(color)
-            Text("\(count)")
+            Text(count.localizedGrouped)
                 .font(.subheadline.bold().monospacedDigit())
             Text(label)
                 .font(.caption)
@@ -141,39 +144,108 @@ struct TrophyCountRow: View {
     }
 }
 
-/// Shared chrome for the platform game lists: a "My games · N" title, the
-/// platform's own column headers, and the lazy rows below.
-struct GameListPanel<Rows: View>: View {
-    let count: Int
+private enum LibraryOrder: CaseIterable, Identifiable {
+    case standard, recent, time, name
+    var id: Self { self }
+    var title: String {
+        switch self {
+        case .standard: L10n.tr("默认排序")
+        case .recent: L10n.tr("上次游玩")
+        case .time: L10n.tr("总时长")
+        case .name: L10n.tr("名称")
+        }
+    }
+}
+
+private protocol LibraryGame: Identifiable {
+    var name: String { get }
+    var lastPlayedDate: Date? { get }
+    var lifetimeMinutes: Int { get }
+    var fortnightMinutes: Int { get }
+}
+extension SteamGame: LibraryGame {}
+extension NintendoGame: LibraryGame {
+    fileprivate var lifetimeMinutes: Int { totalPlayTime }
+}
+extension PSNGame: LibraryGame {
+    fileprivate var fortnightMinutes: Int { 0 }
+}
+
+private struct GameListPanel<Game: LibraryGame, Row: View>: View {
+    let games: [Game]
     let columns: [String]
     let columnWidths: [CGFloat]
-    @ViewBuilder let rows: Rows
+    @ViewBuilder let row: (Game) -> Row
+    @State private var query = ""
+    @State private var order = LibraryOrder.standard
+
+    private var results: [Game] {
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return games.filter { term.isEmpty || $0.name.localizedStandardContains(term) }
+            .sorted { lhs, rhs in
+                if order == .name { return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending }
+                if order == .standard, let first = GameListOrder.fortnight(lhs.fortnightMinutes, rhs.fortnightMinutes) {
+                    return first
+                }
+                if order != .time, let first = GameListOrder.lastPlayed(lhs.lastPlayedDate, rhs.lastPlayedDate) {
+                    return first
+                }
+                return lhs.lifetimeMinutes > rhs.lifetimeMinutes
+            }
+    }
 
     var body: some View {
+        let displayed = results
         VStack(alignment: .leading, spacing: 12) {
-            Text(L10n.format("我的游戏 · %lld", count))
-                .font(.title3.bold())
+            HStack(spacing: 12) {
+                Text(L10n.format("我的游戏 · %lld", displayed.count)).font(.title3.bold())
+                Spacer(minLength: 0)
+                HStack(spacing: 6) {
+                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    TextField(L10n.tr("搜索游戏"), text: $query).textFieldStyle(.plain)
+                        .accessibilityLabel(L10n.tr("搜索游戏"))
+                    if !query.isEmpty {
+                        Button { query = "" } label: { Image(systemName: "xmark.circle.fill") }
+                            .buttonStyle(.plain).accessibilityLabel(L10n.tr("清除"))
+                    }
+                }
+                .padding(.horizontal, 10).padding(.vertical, 6)
+                .frame(minWidth: 100, maxWidth: 200)
+                .background(.quaternary.opacity(0.6), in: Capsule())
+                Picker(L10n.tr("排序"), selection: $order) {
+                    ForEach(LibraryOrder.allCases) { option in
+                        Text(option.title).tag(option)
+                    }
+                }.labelsHidden().frame(width: 120)
+            }
             VStack(spacing: 0) {
                 HStack(spacing: 12) {
                     Text(L10n.tr("游戏"))
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
                     Spacer(minLength: 0)
                     ForEach(columns.indices, id: \.self) { index in
-                        Text(columns[index])
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .frame(width: columnWidths[index], alignment: .leading)
+                        Text(columns[index]).lineLimit(1).minimumScaleFactor(0.85).frame(width: columnWidths[index], alignment: .leading)
                     }
                 }
-                .padding(.horizontal, 16)
-                .padding(.vertical, 10)
+                .font(.caption).foregroundStyle(.secondary)
+                .padding(.horizontal, 16).padding(.vertical, 10)
                 Divider()
-                LazyVStack(spacing: 0) {
-                    rows
+                if displayed.isEmpty {
+                    ContentUnavailableView(L10n.tr(games.isEmpty ? "还没有游戏记录" : "没有匹配的游戏"),
+                                           systemImage: games.isEmpty ? "gamecontroller" : "magnifyingglass")
+                        .padding(.vertical, 24)
+                } else {
+                    LazyVStack(spacing: 0) {
+                        ForEach(displayed) { game in
+                            row(game)
+                                .overlay(alignment: .bottom) {
+                                    if game.id != displayed.last?.id { Divider().padding(.leading, 16) }
+                                }
+                        }
+                    }
                 }
             }
-            .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 18))
+            .background(.background.secondary, in: RoundedRectangle(cornerRadius: 16))
+            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.quaternary))
         }
     }
 }
@@ -184,21 +256,8 @@ struct SteamGameList: View {
     let key: String
 
     var body: some View {
-        let sorted = games.sorted { lhs, rhs in
-            if lhs.fortnightMinutes != rhs.fortnightMinutes { return lhs.fortnightMinutes > rhs.fortnightMinutes }
-            switch (lhs.lastPlayedDate, rhs.lastPlayedDate) {
-            case let (l?, r?): if l != r { return l > r }
-            case (.some, nil): return true
-            case (nil, .some): return false
-            default: break
-            }
-            return lhs.lifetimeMinutes > rhs.lifetimeMinutes
-        }
-        GameListPanel(count: games.count, columns: [L10n.tr("两周内"), L10n.tr("上次游玩"), L10n.tr("成就")], columnWidths: [64, 78, 62]) {
-            ForEach(sorted) { game in
-                SteamGameRow(game: game, steamID: steamID, key: key)
-                Divider().padding(.leading, 16)
-            }
+        GameListPanel(games: games, columns: [L10n.tr("两周内"), L10n.tr("上次游玩"), L10n.tr("成就")], columnWidths: [64, 78, 80]) { game in
+            SteamGameRow(game: game, steamID: steamID, key: key).id(steamID.map { "\($0)-\(game.id)" } ?? String(game.id))
         }
     }
 }
@@ -221,12 +280,12 @@ struct SteamGameRow: View {
                 Text(game.name)
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
-                Text(DisplayFormat.compactHours(game.lifetimeMinutes))
+                Text(game.hasLifetimeMinutes ? DisplayFormat.compactHours(game.lifetimeMinutes) : "—")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            Text(DisplayFormat.compactHours(game.fortnightMinutes))
+            Text(game.hasFortnightMinutes ? DisplayFormat.compactHours(game.fortnightMinutes) : "—")
                 .font(.callout.monospacedDigit())
                 .frame(width: 64, alignment: .leading)
             Text(DisplayFormat.relative(game.lastPlayedDate))
@@ -235,20 +294,25 @@ struct SteamGameRow: View {
                 .frame(width: 78, alignment: .leading)
             Group {
                 if let achievements {
-                    Text("\(achievements.earned)/\(achievements.total)")
+                    Text("\(achievements.earned.localizedGrouped)/\(achievements.total.localizedGrouped)")
                         .monospacedDigit()
                 } else {
                     Text("—").foregroundStyle(.tertiary)
                 }
             }
             .font(.callout)
-            .frame(width: 62, alignment: .leading)
+            .frame(width: 80, alignment: .leading)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 9)
         .task(id: game.id) {
+            #if HOURCADE_DEMO
+            guard DemoLibrary.achievements.indices.contains(game.id - 101) else { return }
+            achievements = .init(earned: DemoLibrary.achievements[game.id - 101], total: 40, fetchedAt: .now)
+            #else
             guard achievements == nil, !key.isEmpty, let steamID, !steamID.isEmpty else { return }
             achievements = await SteamAchievementStore.shared.summary(appID: game.id, steamID: steamID, key: key)
+            #endif
         }
     }
 }
@@ -257,21 +321,8 @@ struct NintendoGameList: View {
     let games: [NintendoGame]
 
     var body: some View {
-        let sorted = games.sorted { lhs, rhs in
-            if lhs.fortnightMinutes != rhs.fortnightMinutes { return lhs.fortnightMinutes > rhs.fortnightMinutes }
-            switch (lhs.lastPlayedDate, rhs.lastPlayedDate) {
-            case let (l?, r?): if l != r { return l > r }
-            case (.some, nil): return true
-            case (nil, .some): return false
-            default: break
-            }
-            return lhs.totalPlayTime > rhs.totalPlayTime
-        }
-        GameListPanel(count: games.count, columns: [L10n.tr("两周内"), L10n.tr("上次游玩")], columnWidths: [64, 78]) {
-            ForEach(sorted) { game in
-                NintendoGameRow(game: game)
-                Divider().padding(.leading, 16)
-            }
+        GameListPanel(games: games, columns: [L10n.tr("两周内"), L10n.tr("上次游玩")], columnWidths: [64, 78]) { game in
+            NintendoGameRow(game: game)
         }
     }
 }
@@ -286,12 +337,12 @@ struct NintendoGameRow: View {
                 Text(game.name)
                     .font(.subheadline.weight(.medium))
                     .lineLimit(1)
-                Text(DisplayFormat.compactHours(game.totalPlayTime))
+                Text(game.hasLifetimeMinutes ? DisplayFormat.compactHours(game.totalPlayTime) : "—")
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
-            Text(DisplayFormat.compactHours(game.fortnightMinutes))
+            Text(game.hasFortnightMinutes ? DisplayFormat.compactHours(game.fortnightMinutes) : "—")
                 .font(.callout.monospacedDigit())
                 .frame(width: 64, alignment: .leading)
             Text(DisplayFormat.relative(game.lastPlayedDate))
@@ -308,20 +359,8 @@ struct PSNGameList: View {
     let games: [PSNGame]
 
     var body: some View {
-        let sorted = games.sorted { lhs, rhs in
-            switch (lhs.lastPlayedDate, rhs.lastPlayedDate) {
-            case let (l?, r?): if l != r { return l > r }
-            case (.some, nil): return true
-            case (nil, .some): return false
-            default: break
-            }
-            return lhs.lifetimeMinutes > rhs.lifetimeMinutes
-        }
-        GameListPanel(count: games.count, columns: [L10n.tr("奖杯数"), L10n.tr("奖杯进度"), L10n.tr("游戏时长")], columnWidths: [136, 46, 64]) {
-            ForEach(sorted) { game in
-                PSNGameRow(game: game)
-                Divider().padding(.leading, 16)
-            }
+        GameListPanel(games: games, columns: [L10n.tr("奖杯数"), L10n.tr("奖杯进度"), L10n.tr("游戏时长")], columnWidths: [136, 46, 64]) { game in
+            PSNGameRow(game: game)
         }
     }
 }
@@ -329,6 +368,9 @@ struct PSNGameList: View {
 struct PSNGameRow: View {
     let game: PSNGame
     @State private var trophies: PSNTrophyStore.Entry?
+    private var needsLogin: Bool {
+        SyncCoordinator.shared.syncRecords[GamePlatform.playStation.rawValue]?.requiresLogin == true
+    }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -359,16 +401,31 @@ struct PSNGameRow: View {
             }
             .font(.callout)
             .frame(width: 46, alignment: .leading)
-            Text(DisplayFormat.compactHours(game.lifetimeMinutes))
+            Text(game.hasPlaytime ? DisplayFormat.compactHours(game.lifetimeMinutes) : "—")
                 .font(.callout.monospacedDigit())
                 .frame(width: 64, alignment: .leading)
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 9)
-        .task(id: game.id) {
-            guard trophies == nil else { return }
-            trophies = await PSNTrophyStore.shared.summary(titleId: game.id)
+        .task(id: TrophyLookup(id: game.id, cacheOnly: needsLogin)) {
+            #if HOURCADE_DEMO
+            guard let id = Int(game.id), DemoLibrary.trophies.indices.contains(id - 301) else { return }
+            let earned = DemoLibrary.trophies[id - 301]
+            let platinum = earned == 40 ? 1 : 0
+            let gold = earned >= 20 ? 3 : 0
+            let silver = earned >= 20 ? 7 : 1
+            trophies = .init(bronze: earned - silver - gold - platinum, silver: silver, gold: gold, platinum: platinum,
+                             defined: 40, progress: earned * 100 / 40, fetchedAt: .now)
+            #else
+            let result = await PSNTrophyStore.shared.summary(titleId: game.id, cacheOnly: needsLogin)
+            if !Task.isCancelled { trophies = result }
+            #endif
         }
+    }
+
+    private struct TrophyLookup: Equatable {
+        let id: String
+        let cacheOnly: Bool
     }
 
     /// One trophy tier inside the list row. Every tier gets a fixed-width slot
@@ -378,7 +435,7 @@ struct PSNGameRow: View {
         HStack(spacing: 2) {
             Image(systemName: "trophy.fill")
                 .font(.system(size: 8))
-            Text("\(count)")
+            Text(count.localizedGrouped)
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(.primary)
                 .frame(width: digits, alignment: .leading)

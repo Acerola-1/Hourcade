@@ -5,6 +5,19 @@ import ImageIO
 private enum WidgetImages {
     static func load(_ name: String, role: GameArtwork.Role? = nil, maxPixelSize: Int) -> CGImage? {
         guard !name.isEmpty, maxPixelSize > 0 else { return nil }
+        #if HOURCADE_DEMO
+        if let asset = DemoLibrary.cover(name) {
+            if asset.hasPrefix("Cover") { return load(asset, role: role, maxPixelSize: maxPixelSize) }
+            let file = URL(fileURLWithPath: "/System/Library/Desktop Pictures/.thumbnails").appending(path: asset + ".heic")
+            if let source = CGImageSourceCreateWithURL(file as CFURL, nil) {
+                return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+                    kCGImageSourceCreateThumbnailFromImageAlways: true,
+                    kCGImageSourceThumbnailMaxPixelSize: maxPixelSize
+                ] as CFDictionary)
+            }
+            return load("CoverHarborlight", role: role, maxPixelSize: maxPixelSize)
+        }
+        #endif
         if name.hasPrefix("steam-") || name.hasPrefix("psn-") || name.hasPrefix("nintendo-") {
             // Portrait compositions try the vertical cover first, then the
             // hero backdrop (center-cropped in the view) and only then the
@@ -70,11 +83,68 @@ enum WidgetPalette {
     static let playStation = Color(red: 0.0, green: 0.439, blue: 0.820)
 
     static func color(for platform: GamePlatform) -> Color {
-        switch platform {
-        case .steam: steam
-        case .nintendo: nintendo
-        case .playStation: playStation
+        switch PlatformCatalog.published.registration(for: platform)?.colorToken {
+        case "steam": steam
+        case "nintendo": nintendo
+        case "playStation": playStation
+        default: Color(red: 0.25, green: 0.40, blue: 0.52)
         }
+    }
+}
+
+private extension GameSnapshot {
+    var widgetPlaytimeLabel: String {
+        playtimeCoverage.isPartial ? "≥\(playtimeLabel)" : playtimeLabel
+    }
+
+    var widgetPlaytimeTitle: String {
+        L10n.widget(playtimeCoverage.isPartial ? "Known playtime" : "Total Playtime")
+    }
+
+    var widgetGameCountTitle: String {
+        if gameCountIsPartial { return L10n.widget("Known game count") }
+        if gameCountScopes.count > 1 { return L10n.widget("Games · mixed scope") }
+        return L10n.widget(gameCountScopes.contains(.played) ? "Played games" : "Games")
+    }
+
+    var widgetGameCountLabel: String {
+        gameCountIsPartial ? "≥\(totalGameCount.localizedGrouped)" : totalGameCount.localizedGrouped
+    }
+}
+
+private extension PlatformActivity {
+    var widgetPlaytimeLabel: String {
+        playtimeCoverage?.isPartial == true ? "≥\(playtimeLabel)" : playtimeLabel
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var widgetLinksEnabled = false
+}
+
+/// 桌面用系统链接，试摆窗口在进程内处理同一个目标。缩略图仅用于选择样式。
+private struct PlatformLink<Content: View>: View {
+    @Environment(\.widgetLinksEnabled) private var enabled
+    let platform: GamePlatform
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        if enabled {
+            if let destination = destination {
+                Link(destination: destination) { content }.buttonStyle(.plain)
+            } else {
+                content
+            }
+        } else {
+            content
+        }
+    }
+
+    private var destination: URL? {
+        if platform == .steam { return AggregateStyle.gallery.widgetURL }
+        if platform == .nintendo { return AggregateStyle.galleryNintendo.widgetURL }
+        if platform == .playStation { return AggregateStyle.galleryPlayStation.widgetURL }
+        return WidgetDisplayOptions.platformsURL([platform])
     }
 }
 
@@ -83,21 +153,65 @@ struct AggregateCard: View {
     let snapshot: GameSnapshot
     var featuredGame: FeaturedGame? = nil
     var rendersHeroBackdropInContent = true
+    private var recentGames: [FeaturedGame]? = nil
+    private var showsFortnightStats = true
+    private var targetPlatform: GamePlatform? = nil
+    private var hasExplicitSelection = false
+
+    init(style: AggregateStyle, snapshot: GameSnapshot, featuredGame: FeaturedGame? = nil,
+         rendersHeroBackdropInContent: Bool = true) {
+        self.style = style
+        self.snapshot = snapshot
+        self.featuredGame = featuredGame
+        self.rendersHeroBackdropInContent = rendersHeroBackdropInContent
+    }
+
+    init(style: AggregateStyle, content: WidgetResolvedContent,
+         rendersHeroBackdropInContent: Bool = true) {
+        self.style = style
+        self.snapshot = content.snapshot
+        self.featuredGame = content.featuredGame
+        self.rendersHeroBackdropInContent = rendersHeroBackdropInContent
+        self.recentGames = content.recentGames
+        self.showsFortnightStats = content.options.showsFortnightStats
+        self.targetPlatform = content.options.singlePlatform
+        if case .selected = content.options.selection { self.hasExplicitSelection = true }
+    }
+
+    private var effectiveTarget: GamePlatform? {
+        if hasExplicitSelection && targetPlatform == nil { return nil }
+        return targetPlatform ?? style.platform
+    }
 
     var body: some View {
         GeometryReader { geometry in
             Group {
-                switch style {
-                case .heroNoValue: HeroNoValueCard(snapshot: snapshot, featuredGame: featuredGame ?? snapshot.heroCandidates[0], showsBackdrop: rendersHeroBackdropInContent)
-                case .atlas: DataAggregateCard(snapshot: snapshot)
-                case .platforms: PlatformAggregateCard(snapshot: snapshot)
-                case .gallery: GalleryAggregateCard(snapshot: snapshot, platform: .steam)
-                case .galleryNintendo: GalleryAggregateCard(snapshot: snapshot, platform: .nintendo)
-                case .galleryPlayStation: GalleryAggregateCard(snapshot: snapshot, platform: .playStation)
-                case .mini: MiniSummaryCard(snapshot: snapshot)
-                case .steamMini: MiniPlatformCard(snapshot: snapshot, platform: .steam)
-                case .nintendoMini: MiniPlatformCard(snapshot: snapshot, platform: .nintendo)
-                case .playStationMini: MiniPlatformCard(snapshot: snapshot, platform: .playStation)
+                if !snapshot.hasData || (effectiveTarget.map { target in
+                    !snapshot.connectedPlatforms.contains { $0.platform == target }
+                } ?? false) {
+                    VStack(spacing: 9) {
+                        if let platform = effectiveTarget {
+                            PlatformBrandLogo(platform: platform, size: style.isMedium ? 32 : 48)
+                            Text(platform.title).font(.headline)
+                        } else {
+                            HourcadeMark(size: style.isMedium ? 36 : 56)
+                        }
+                        Text(L10n.widget(hasExplicitSelection ? "Select or connect platforms" : "Open app to connect"))
+                            .font(.body.weight(.medium))
+                    }
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(LinearGradient(colors: [WidgetPalette.ink, WidgetPalette.color(for: effectiveTarget ?? .steam)],
+                                               startPoint: .topLeading, endPoint: .bottomTrailing))
+                } else {
+                    switch style {
+                    case .heroNoValue: HeroNoValueCard(snapshot: snapshot, featuredGame: featuredGame ?? snapshot.heroCandidates[0], showsBackdrop: rendersHeroBackdropInContent, recentGames: recentGames, showsFortnightStats: showsFortnightStats)
+                    case .atlas: DataAggregateCard(snapshot: snapshot)
+                    case .platforms: PlatformAggregateCard(snapshot: snapshot)
+                    case .gallery, .galleryNintendo, .galleryPlayStation: GalleryAggregateCard(snapshot: snapshot, platform: targetPlatform ?? style.platform ?? .steam)
+                    case .mini: MiniSummaryCard(snapshot: snapshot)
+                    case .steamMini, .nintendoMini, .playStationMini: MiniPlatformCard(snapshot: snapshot, platform: targetPlatform ?? style.platform ?? .steam)
+                    }
                 }
             }
             .lineLimit(1)
@@ -148,16 +262,9 @@ private struct PlatformBrandLogo: View {
     let platform: GamePlatform
     var size: CGFloat = 38
 
-    private var imageName: String {
-        switch platform {
-        case .steam: "SteamLogo"
-        case .nintendo: "NintendoSwitchLogo"
-        case .playStation: "PlayStationLogo"
-        }
-    }
-
     var body: some View {
-        Image(imageName)
+        (platform.logoAsset.map { Image($0) }
+         ?? Image(systemName: PlatformCatalog.published.registration(for: platform)?.symbol ?? "gamecontroller.fill"))
             .resizable()
             .scaledToFit()
             .frame(width: size * 0.65, height: size * 0.65)
@@ -198,7 +305,7 @@ private struct HeroArtworkScene: View {
     var body: some View {
         let image = WidgetImages.load(name, role: .hero, maxPixelSize: maxPixelSize)
         let ratio = image.map { CGFloat($0.width) / CGFloat($0.height) } ?? 2
-        let compact = ratio < 1.3
+        let compact = ratio < 1.3 && !DemoLibrary.enabled
         ZStack(alignment: .leading) {
             if let image {
                 if compact {
@@ -251,73 +358,35 @@ private struct HeroBackdropGrading: View {
 }
 
 private let heroNoValueCoordinateSpace = "HeroNoValueCard"
+private let heroInk = Color(red: 0.025, green: 0.055, blue: 0.105)
+private let heroEdge = LinearGradient(colors: [.white.opacity(0.32), .white.opacity(0.07), .white.opacity(0.16)],
+                                      startPoint: .topLeading, endPoint: .bottomTrailing)
 
-private struct FrostedTrayDivider: View {
-    var body: some View {
-        Rectangle()
-            .fill(.white.opacity(0.15))
-            .frame(width: 1)
-            .padding(.vertical, 13)
-    }
-}
-
-/// Keep both information surfaces in the same image space and material tone.
+/// 右侧封面和底栏采样同一张背景上的对应区域。
 private struct HeroGlassBackdrop: View {
     let featuredGame: FeaturedGame
     let canvasSize: CGSize
-    let cornerRadius: CGFloat
 
     var body: some View {
         GeometryReader { proxy in
             let frame = proxy.frame(in: .named(heroNoValueCoordinateSpace))
+            let shape = RoundedRectangle(cornerRadius: 16, style: .continuous)
             ZStack(alignment: .topLeading) {
                 if !featuredGame.artworkName.isEmpty, canvasSize.width > 0, canvasSize.height > 0 {
-                    HeroArtworkScene(name: featuredGame.artworkName, size: canvasSize, maxPixelSize: 360)
-                    .frame(width: canvasSize.width, height: canvasSize.height)
-                    .offset(x: -frame.minX, y: -frame.minY)
-                    .blur(radius: 10)
-                    .accessibilityHidden(true)
+                    HeroArtworkScene(name: featuredGame.artworkName, size: canvasSize, maxPixelSize: 620)
+                        .offset(x: -frame.minX, y: -frame.minY)
+                        .blur(radius: 15)
+                        .saturation(1.26)
                 }
-                WidgetPalette.ink.opacity(0.24)
-                Color.black.opacity(0.12)
+                LinearGradient(colors: [heroInk.opacity(0.35), heroInk.opacity(0.5)], startPoint: .top, endPoint: .bottom)
+                LinearGradient(colors: [.white.opacity(0.085), .clear], startPoint: .topLeading, endPoint: .bottomTrailing)
             }
             .frame(width: proxy.size.width, height: proxy.size.height, alignment: .topLeading)
-            .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: cornerRadius, style: .continuous)
-                    .strokeBorder(Color.white.opacity(0.08), lineWidth: 0.6)
-            )
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(heroEdge, lineWidth: 0.65))
+            .shadow(color: .black.opacity(0.13), radius: 7, y: 3)
         }
-    }
-}
-
-/// A1: the hero composition keeps its metrics and platform tray while its
-/// recent-play card contracts from three titles to one, then vanishes at zero.
-private struct HeroCardLayout {
-    let verticalInset: CGFloat
-    let coverHeight: CGFloat
-    let trayHeight: CGFloat
-    let panelSpacing: CGFloat
-    let panelPadding: CGFloat
-    /// Uniform gap between the A1 data layout's bottom-aligned content and
-    /// the platform tray.
-    let contentBottomGap: CGFloat
-
-    init(height: CGFloat) {
-        contentBottomGap = 14
-        if height < 390 {
-            verticalInset = height < 336 ? 10 : 14
-            coverHeight = min(62, max(50, height - 282))
-            trayHeight = 78
-            panelSpacing = 4
-            panelPadding = 8
-        } else {
-            verticalInset = 18
-            coverHeight = 70
-            trayHeight = 82
-            panelSpacing = 6
-            panelPadding = 10
-        }
+        .accessibilityHidden(true)
     }
 }
 
@@ -325,138 +394,179 @@ private struct HeroNoValueCard: View {
     let snapshot: GameSnapshot
     let featuredGame: FeaturedGame
     let showsBackdrop: Bool
-
-    private let panelWidth: CGFloat = 228
+    var recentGames: [FeaturedGame]? = nil
+    var showsFortnightStats = true
 
     var body: some View {
-        let recentGames = snapshot.recentHeroCandidates
+        let games = recentGames ?? snapshot.recentHeroCandidates
         GeometryReader { geometry in
-            let layout = HeroCardLayout(height: geometry.size.height)
-            let metricWidth = max(0, geometry.size.width - 18 * 2 - panelWidth - 26)
+            let size = geometry.size
+            let compact = size.height < 330
+            let showTotal = showsFortnightStats && snapshot.fortnightPlayedMinutes > 0
+            let wideTray = snapshot.connectedPlatformCount <= 3 &&
+                size.width - 32 >= CGFloat(snapshot.connectedPlatformCount) * 100 + (showTotal ? 112 : 0)
             ZStack {
                 if showsBackdrop {
-                    HeroArtworkBackdrop(featuredGame: featuredGame, size: geometry.size)
+                    HeroArtworkBackdrop(featuredGame: featuredGame, size: size)
                 }
-                dataLayout(geometry: geometry, layout: layout,
-                           metricWidth: metricWidth, recentGames: recentGames)
-                    .foregroundStyle(.white)
-                    .padding(.horizontal, 18)
-                    .padding(.vertical, layout.verticalInset)
+                LinearGradient(stops: [
+                    .init(color: heroInk.opacity(0.54), location: 0),
+                    .init(color: heroInk.opacity(0.28), location: 0.16),
+                    .init(color: .clear, location: 0.36)
+                ], startPoint: .top, endPoint: .bottom)
+                RadialGradient(colors: [heroInk.opacity(0.5), .clear], center: UnitPoint(x: 0.06, y: 0.62),
+                               startRadius: 0, endRadius: 215)
+                VStack(alignment: .leading, spacing: 0) {
+                    header(compact: compact)
+                    Spacer(minLength: 0)
+                    HStack(alignment: .bottom, spacing: 18) {
+                        mainMetric(compact: compact, showTotal: showTotal && !wideTray)
+                        Spacer(minLength: 0)
+                        if !games.isEmpty {
+                            HeroRecentPanel(featuredGame: featuredGame, recentGames: games, compact: compact)
+                                .background(HeroGlassBackdrop(featuredGame: featuredGame, canvasSize: size))
+                                .fixedSize()
+                        }
+                    }
+                    .padding(.bottom, compact ? 10 : 14)
+                    tray(wide: wideTray, showTotal: showTotal, canvasSize: size)
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, compact ? 10 : 14)
             }
+            .foregroundStyle(.white)
             .coordinateSpace(name: heroNoValueCoordinateSpace)
+            .overlay(RoundedRectangle(cornerRadius: 25, style: .continuous).strokeBorder(heroEdge, lineWidth: 0.65))
         }
         .environment(\.colorScheme, .dark)
     }
 
-    // MARK: Final data-led layout
-
-    private func dataLayout(geometry: GeometryProxy, layout: HeroCardLayout,
-                            metricWidth: CGFloat, recentGames: [FeaturedGame]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 14) {
-                VStack(alignment: .leading, spacing: 8) {
-                    platformTag
-                    Text(featuredGame.title)
-                        .font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(.white.opacity(0.95))
-                        .lineLimit(2)
-                        .minimumScaleFactor(0.75)
+    private func header(compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 7) {
+                if featuredGame.id != "empty" {
+                    PlatformBrandLogo(platform: featuredGame.platform, size: 17)
+                    Text(featuredGame.platform.title.uppercased())
+                        .font(.system(size: 10, weight: .semibold)).tracking(0.9).opacity(0.85)
                 }
-                .frame(width: metricWidth, alignment: .leading)
-                Spacer(minLength: 0)
-                syncStatus
-            }
-
-            Spacer(minLength: 10)
-
-            HStack(alignment: .bottom, spacing: 26) {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(featuredGame.playtimeLabel)
-                        .font(.system(size: 58, weight: .medium, design: .rounded))
+                Spacer()
+                HStack(spacing: 4) {
+                    Image(systemName: "arrow.clockwise")
+                    let time = Date.FormatStyle().hour(.twoDigits(amPM: .omitted)).minute(.twoDigits).locale(L10n.locale)
+                    Text(snapshot.updatedAt, format: Calendar.current.isDateInToday(snapshot.updatedAt) ? time : time.month().day())
                         .monospacedDigit()
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.55)
-                    if let recent {
-                        HStack(alignment: .center, spacing: 7) {
-                            Text(recent.label)
-                                .font(.system(size: 10, weight: .medium))
-                                .foregroundStyle(.white.opacity(0.66))
-                            Rectangle()
-                                .fill(.white.opacity(0.16))
-                                .frame(width: 1, height: 11)
-                            Text(recent.value)
-                                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                                .monospacedDigit()
-                                .foregroundStyle(.white.opacity(0.92))
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(L10n.widget("Last synced"))
+                .accessibilityValue(Text(snapshot.updatedAt, format: .dateTime.month().day().hour().minute().locale(L10n.locale)))
+            }
+            .font(.system(size: 10, weight: .medium))
+            .foregroundStyle(.white.opacity(0.84))
+            Text(featuredGame.title)
+                .font(.system(size: compact ? 17 : 20, weight: .semibold)).tracking(-0.3)
+                .lineLimit(2)
+                .frame(maxWidth: 540, alignment: .leading)
+        }
+        .padding(.top, 2).padding(.horizontal, 4)
+        .shadow(color: .black.opacity(0.27), radius: 3, y: 1)
+    }
+
+    private func mainMetric(compact: Bool, showTotal: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(alignment: .firstTextBaseline, spacing: 7) {
+                Text(featuredGame.lifetimeHours?.localizedGrouped ?? "—")
+                    .font(.system(size: compact ? 45 : 61, weight: .semibold, design: .rounded)).tracking(-2)
+                    .minimumScaleFactor(0.5)
+                if featuredGame.hasPlaytime {
+                    Text(L10n.widget("Hour unit"))
+                        .font(.system(size: compact ? 22 : 29, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.93))
+                        .fixedSize()
+                }
+            }
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(.leading, -2)
+            .shadow(color: .black.opacity(0.18), radius: 5, y: 1)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(featuredGame.playtimeLabel)
+            if let recent {
+                HStack(spacing: 8) {
+                    Text(recent.label).font(.system(size: 10, weight: .medium)).opacity(0.81)
+                    Rectangle().fill(.white.opacity(0.28)).frame(width: 0.5, height: 11)
+                    Text(recent.value)
+                        .font(.system(size: 12, weight: .semibold, design: .rounded)).monospacedDigit()
+                }
+                .padding(.horizontal, 10).frame(height: 25)
+                .background(heroInk.opacity(0.32), in: Capsule())
+                .overlay(Capsule().strokeBorder(.white.opacity(0.17), lineWidth: 0.6))
+            }
+            if showTotal {
+                Text(L10n.widget(snapshot.periodCoverage?.isPartial == true ? "Known in 14 days: %1$@" : "Last 14 days: %1$@",
+                                 snapshot.fortnightPlayedMinutes.hoursMinutesLabel))
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.white.opacity(0.78))
+            }
+        }
+        .padding(.leading, 4)
+    }
+
+    private func tray(wide: Bool, showTotal: Bool, canvasSize: CGSize) -> some View {
+        GeometryReader { geometry in
+            let activities = snapshot.connectedPlatforms
+            if wide {
+                let totalWidth: CGFloat = geometry.size.width < 520 ? 112 : 136
+                let available = geometry.size.width - (showTotal ? totalWidth : 0)
+                let showShares = available >= CGFloat(activities.count) * 140
+                HStack(spacing: 0) {
+                    ForEach(activities) { activity in
+                        PlatformLink(platform: activity.platform) {
+                            NoValuePlatformStat(activity: activity, snapshot: snapshot, showShare: showShares)
                         }
-                        .lineLimit(1)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 4)
-                        .background(.white.opacity(0.075), in: Capsule())
-                    }
-                }
-                .frame(width: metricWidth, alignment: .leading)
-                if !recentGames.isEmpty {
-                    recentPanel(recentGames: recentGames, layout: layout, canvasSize: geometry.size)
-                }
-            }
-
-            Color.clear.frame(height: layout.contentBottomGap)
-            tray(layout: layout, canvasSize: geometry.size)
-        }
-    }
-
-    // MARK: Shared pieces
-
-    private var syncStatus: some View {
-        SyncStatus(updatedAt: snapshot.hasData ? snapshot.updatedAt : nil)
-    }
-
-    private func recentPanel(recentGames: [FeaturedGame], layout: HeroCardLayout,
-                             canvasSize: CGSize) -> some View {
-        HeroRecentPanel(featuredGame: featuredGame, recentGames: recentGames, layout: layout)
-            .padding(layout.panelPadding)
-            .frame(width: panelWidth, alignment: .bottomLeading)
-            .background(HeroGlassBackdrop(featuredGame: featuredGame,
-                                          canvasSize: canvasSize, cornerRadius: 18))
-    }
-
-    private func tray(layout: HeroCardLayout, canvasSize: CGSize) -> some View {
-        HStack(spacing: 0) {
-            if snapshot.connectedPlatforms.isEmpty {
-                Text(L10n.widget("Connect your gaming platforms"))
-                    .font(.system(size: 13, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.82))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ForEach(snapshot.connectedPlatforms) { activity in
-                    NoValuePlatformStat(activity: activity, totalPlayedMinutes: snapshot.totalPlayedMinutes, snapshot: snapshot)
                         .frame(maxWidth: .infinity)
-                    if activity.id != snapshot.connectedPlatforms.last?.id || snapshot.fortnightPlayedMinutes > 0 {
-                        FrostedTrayDivider()
+                        if activity.id != activities.last?.id || showTotal {
+                            Rectangle().fill(.white.opacity(0.19)).frame(width: 0.5).padding(.vertical, 13)
+                        }
+                    }
+                    if showTotal {
+                        FortnightTotalPanel(playedMinutes: snapshot.fortnightPlayedMinutes,
+                                           sourceLabel: snapshot.fortnightSourceLabel,
+                                           isPartial: snapshot.periodCoverage?.isPartial == true)
+                            .frame(width: activities.count == 1 ? nil : totalWidth)
+                            .frame(maxWidth: activities.count == 1 ? .infinity : nil)
                     }
                 }
-                if snapshot.fortnightPlayedMinutes > 0 {
-                    FortnightTotalPanel(playedMinutes: snapshot.fortnightPlayedMinutes,
-                                       sourceLabel: snapshot.fortnightSourceLabel)
-                        .frame(width: snapshot.connectedPlatformCount == 1 ? nil : 130)
-                        .frame(maxWidth: snapshot.connectedPlatformCount == 1 ? .infinity : nil)
+            } else {
+                let rowLimit = activities.count >= 6 || geometry.size.width < CGFloat(activities.count) * 84 ? 2 : 1
+                let plan = WidgetPlatformCapacity(count: activities.count, availableWidth: geometry.size.width - 12,
+                                                  minimumColumnWidth: 84, maximumColumns: rowLimit == 1 ? 5 : 3,
+                                                  maximumRows: rowLimit)
+                VStack(spacing: 4) {
+                    ForEach(0..<plan.rows, id: \.self) { row in
+                        HStack(spacing: 4) {
+                            ForEach(0..<plan.columns, id: \.self) { column in
+                                let index = row * plan.columns + column
+                                if index < plan.visibleCount {
+                                    let activity = activities[index]
+                                    PlatformLink(platform: activity.platform) {
+                                        CompactPlatformStat(activity: activity)
+                                    }
+                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                } else if index == plan.visibleCount && plan.omittedCount > 0 {
+                                    PlatformOverflow(count: plan.omittedCount, platforms: activities.map(\.platform))
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                } else {
+                                    Color.clear.frame(maxWidth: .infinity)
+                                }
+                            }
+                        }
+                        .frame(maxHeight: .infinity)
+                    }
                 }
+                .padding(6)
             }
         }
-        .frame(height: layout.trayHeight)
-        .background(HeroGlassBackdrop(featuredGame: featuredGame, canvasSize: canvasSize, cornerRadius: 18))
-    }
-
-    private var platformTag: some View {
-        HStack(spacing: 7) {
-            PlatformBrandLogo(platform: featuredGame.platform, size: 16)
-            Text(featuredGame.platform.title)
-                .font(.system(size: 9, weight: .semibold))
-                .tracking(0.8)
-                .textCase(.uppercase)
-                .foregroundStyle(.white.opacity(0.70))
-        }
+        .frame(height: 80)
+        .background(HeroGlassBackdrop(featuredGame: featuredGame, canvasSize: canvasSize))
     }
 
     private var recent: (label: String, value: String)? {
@@ -464,204 +574,216 @@ private struct HeroNoValueCard: View {
             guard let date = featuredGame.lastPlayedDate else { return nil }
             return (L10n.widget("Last played"), RelativeTime.text(for: date))
         }
-        guard featuredGame.fortnightMinutes > 0 else { return nil }
+        guard showsFortnightStats, featuredGame.fortnightMinutes > 0 else { return nil }
         return (L10n.widget("Last 14 Days"), featuredGame.fortnightMinutes.hoursMinutesLabel)
     }
 }
 
-/// A1's right glass panel: one "Recently Played" line and the cover shelf,
-/// both starting on the same left edge. Its height is the content height, so
-/// no empty header space remains.
+/// 让封面决定面板宽度。五张时下排居中，不留空格。
 private struct HeroRecentPanel: View {
     let featuredGame: FeaturedGame
     let recentGames: [FeaturedGame]
-    let layout: HeroCardLayout
+    let compact: Bool
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: layout.panelSpacing) {
-            Text(L10n.widget("Recently Played"))
-                .font(.system(size: 10, weight: .semibold))
-                .foregroundStyle(.white.opacity(0.80))
-            covers(height: recentGames.count == 1 ? layout.coverHeight + 22 : layout.coverHeight + 8)
+    private var rows: [ArraySlice<FeaturedGame>] {
+        guard recentGames.count > 3 else { return [recentGames[...]] }
+        let split = (recentGames.count + 1) / 2
+        return [recentGames.prefix(split), recentGames.dropFirst(split)]
+    }
+
+    private var coverSize: CGSize {
+        switch recentGames.count {
+        case 1: CGSize(width: 94, height: compact ? 65 : 84)
+        case 2: CGSize(width: 68, height: compact ? 68 : 88)
+        case 3: CGSize(width: 63, height: compact ? 64 : 80)
+        case 4: CGSize(width: 76, height: compact ? 36 : 51)
+        default: CGSize(width: 63, height: compact ? 36 : 51)
         }
     }
 
-    private func covers(height: CGFloat) -> some View {
-        HStack(spacing: 8) {
-            ForEach(recentGames) { game in
-                HeroRecentCover(game: game,
-                                isFeatured: game.id == featuredGame.id && game.platform == featuredGame.platform)
-                    .frame(width: recentGames.count == 2 ? 92 : (recentGames.count == 1 ? 92 : 64),
-                           height: height)
+    var body: some View {
+        let groups = rows
+        VStack(alignment: .leading, spacing: compact ? 5 : 7) {
+            Text(L10n.widget("Recently Played"))
+                .font(.system(size: 10.5, weight: .semibold)).foregroundStyle(.white.opacity(0.9))
+            VStack(spacing: 6) {
+                ForEach(groups.indices, id: \.self) { row in
+                    HStack(spacing: 7) {
+                        ForEach(groups[row], id: \.identity) { game in
+                            PlatformLink(platform: game.platform) {
+                                cover(game)
+                            }
+                        }
+                    }
+                }
             }
         }
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(compact ? 8 : 10)
+    }
+
+    private func cover(_ game: FeaturedGame) -> some View {
+        let active = game.identity == featuredGame.identity
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        // 主机平台的方形封面比宽屏背景更适合小图，Steam 竖封面在双行时优先保留上方标题。
+        let steam = game.platform == .steam
+        return GameArtwork(name: game.artworkName, role: steam ? .portrait : .cover, maxPixelSize: 360)
+            .scaledToFill()
+            .frame(width: coverSize.width, height: coverSize.height,
+                   alignment: steam && recentGames.count > 3 ? .top : .center)
+            .overlay(alignment: .bottomTrailing) {
+                PlatformBrandLogo(platform: game.platform, size: recentGames.count > 3 ? 13 : 16)
+                    .shadow(color: .black.opacity(0.42), radius: 2, y: 1).padding(4)
+            }
+            .clipShape(shape)
+            .overlay(shape.strokeBorder(.white.opacity(active ? 1 : 0.23), lineWidth: active ? 1.6 : 0.6))
+            .contentShape(shape)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("\(game.title), \(game.platform.title)")
+            .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 
-/// Each platform uses the same identity, value, detail, and share-bar baselines.
+private struct CompactPlatformStat: View {
+    let activity: PlatformActivity
+
+    var body: some View {
+        HStack(spacing: 4) {
+            PlatformBrandLogo(platform: activity.platform, size: 19)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(activity.platform.title).font(.system(size: 9, weight: .medium))
+                Text(activity.widgetPlaytimeLabel).font(.system(size: 11, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+            }
+            .lineLimit(1)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L10n.widget("%1$@, %2$@", activity.platform.title, activity.widgetPlaytimeLabel))
+    }
+}
+
+private struct PlatformOverflow: View {
+    @Environment(\.widgetLinksEnabled) private var linksEnabled
+    let count: Int
+    let platforms: [GamePlatform]
+
+    private var label: some View {
+        Text(L10n.widget("+%1$d", count))
+            .font(.system(size: 12, weight: .semibold, design: .rounded))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+            .accessibilityLabel(L10n.widget("%1$d more platforms", count))
+    }
+
+    var body: some View {
+        if linksEnabled, let url = WidgetDisplayOptions.platformsURL(platforms) {
+            Link(destination: url) { label }.buttonStyle(.plain)
+        } else {
+            label
+        }
+    }
+}
+
 private struct NoValuePlatformStat: View {
     let activity: PlatformActivity
-    let totalPlayedMinutes: Int
     let snapshot: GameSnapshot
+    let showShare: Bool
 
-    private var share: Double {
-        Double(activity.playedMinutes) / Double(max(totalPlayedMinutes, 1))
+    private var share: Double? {
+        guard activity.hasPlaytime, snapshot.totalPlayedMinutes > 0 else { return nil }
+        return Double(activity.playedMinutes) / Double(snapshot.totalPlayedMinutes)
+    }
+
+    private var barColor: Color {
+        activity.platform == .steam ? Color(red: 0.46, green: 0.74, blue: 0.98) : WidgetPalette.color(for: activity.platform)
+    }
+
+    private var detail: String {
+        let games = L10n.widget(activity.countScope == .played ? "Played %1$@ games" : "%1$@ games", activity.gameCountLabel)
+        let level: Int? = switch activity.platform {
+        case .steam: snapshot.steamLevel
+        case .playStation: snapshot.psnTrophyLevel
+        default: nil
+        }
+        return games + (level.map { "  ·  " + L10n.widget("Lv.%lld", $0) } ?? "")
+    }
+
+    @ViewBuilder private var progressBadge: some View {
+        let progress = snapshot.platformProgress
+        if activity.platform == .steam && progress.steamTotal > 0 {
+            Image(systemName: "rosette").font(.system(size: 8))
+            Text(progress.steamEarned.localizedGrouped).monospacedDigit()
+        } else if activity.platform == .playStation && progress.trophyDefined > 0 {
+            Image(systemName: "trophy.fill").font(.system(size: 8))
+            Text(progress.trophyEarned.localizedGrouped).monospacedDigit()
+        }
     }
 
     var body: some View {
+        let fraction = share
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 6) {
-                PlatformBrandLogo(platform: activity.platform, size: 21)
-                Text(activity.platform.title)
-                    .font(.system(size: 10, weight: .semibold))
-                    .foregroundStyle(.white.opacity(0.86))
-                    .lineLimit(1)
+                PlatformBrandLogo(platform: activity.platform, size: 18)
+                Text(activity.platform.title).font(.system(size: 10.5, weight: .semibold))
                 Spacer(minLength: 2)
+                if showShare, let fraction {
+                    Text(fraction.formatted(.percent.locale(L10n.locale).precision(.fractionLength(0))))
+                        .font(.system(size: 10, weight: .medium, design: .rounded)).monospacedDigit()
+                        .foregroundStyle(.white.opacity(0.72))
+                }
+            }
+            .frame(height: 18)
+            Text(activity.hasPlaytime ? (activity.playtimeCoverage?.isPartial == true ? "≥" : "") +
+                 L10n.widget("%1$@ hours", (activity.playedMinutes / 60).localizedGrouped) : "—")
+                .font(.system(size: 16, weight: .semibold, design: .rounded)).monospacedDigit()
+                .frame(height: 23)
+            HStack(spacing: 3) {
+                Text(detail)
+                Spacer(minLength: 1)
                 progressBadge
             }
-            .frame(height: 21)
-
-            Text(activity.playtimeLabel)
-                .font(.system(size: 16, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.75)
-                .frame(height: 19, alignment: .leading)
-                .padding(.top, 3)
-
-            detailRow
-                .font(.system(size: 9))
-                .foregroundStyle(.white.opacity(0.76))
-                .lineLimit(1)
-                .minimumScaleFactor(0.8)
-                .frame(height: 12, alignment: .leading)
-                .padding(.top, 2)
-
-            Spacer(minLength: 2)
-
+            .font(.system(size: 9.5, weight: .medium)).foregroundStyle(.white.opacity(0.75))
+            .frame(height: 14)
             GeometryReader { geometry in
-                Capsule().fill(.white.opacity(0.18))
-                    .overlay(alignment: .leading) {
-                        Capsule()
-                            .fill(WidgetPalette.color(for: activity.platform))
-                            .frame(width: geometry.size.width * share)
+                if let fraction {
+                    Capsule().fill(.white.opacity(0.16)).overlay(alignment: .leading) {
+                        Capsule().fill(barColor).frame(width: geometry.size.width * fraction)
                     }
+                }
             }
-            .frame(height: 3)
+            .frame(height: 2.5).padding(.top, 4.5)
         }
-        .padding(.vertical, 8)
         .padding(.horizontal, 12)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L10n.widget("%1$@, %2$@", activity.platform.title, activity.isConnected ? activity.playtimeLabel : L10n.widget("Not connected")))
-    }
-
-    private var gameCountText: Text {
-        Text(L10n.widget("%1$@ games", activity.gameCount.localizedGrouped))
-    }
-
-    @ViewBuilder
-    private var detailRow: some View {
-        if activity.isConnected {
-            switch activity.platform {
-            case .steam:
-                HStack(spacing: 4) {
-                    gameCountText
-                    if let level = snapshot.steamLevel {
-                        FrostedDot()
-                        Text(L10n.widget("Lv.%lld", level))
-                    }
-                }
-            case .nintendo:
-                gameCountText
-            case .playStation:
-                HStack(spacing: 4) {
-                    gameCountText
-                    if let level = snapshot.psnTrophyLevel {
-                        FrostedDot()
-                        Text(L10n.widget("Lv.%lld", level))
-                    }
-                }
-            }
-        } else {
-            Text(L10n.widget("Not connected"))
-        }
-    }
-
-    private var progressBadge: some View {
-        Group {
-            if activity.isConnected {
-                switch activity.platform {
-                case .steam:
-                    if snapshot.platformProgress.steamTotal > 0 {
-                        HStack(spacing: 3) {
-                            Image(systemName: "rosette")
-                            Text(snapshot.platformProgress.steamEarned.localizedGrouped)
-                                .monospacedDigit()
-                        }
-                    }
-                case .playStation:
-                    if snapshot.platformProgress.trophyDefined > 0 {
-                        HStack(spacing: 3) {
-                            Image(systemName: "trophy.fill")
-                            Text(snapshot.platformProgress.trophyEarned.localizedGrouped)
-                                .monospacedDigit()
-                        }
-                    }
-                case .nintendo:
-                    EmptyView()
-                }
-            }
-        }
-        .font(.system(size: 9, weight: .medium))
-        .foregroundStyle(.white.opacity(0.76))
-        .lineLimit(1)
-    }
-}
-
-/// A small separator dot inside tray detail lines.
-private struct FrostedDot: View {
-    var body: some View {
-        Circle().fill(.white.opacity(0.45)).frame(width: 2.5, height: 2.5)
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .combine)
     }
 }
 
 private struct FortnightTotalPanel: View {
     let playedMinutes: Int
     let sourceLabel: String
+    let isPartial: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 5) {
-                Image(systemName: "calendar")
-                    .font(.system(size: 10, weight: .medium))
-                Text(L10n.widget("LAST 14 DAYS"))
-                    .font(.system(size: 9, weight: .semibold))
+                Image(systemName: "calendar").font(.system(size: 10, weight: .medium))
+                Text(L10n.widget("Last 14 Days")).font(.system(size: 10.5, weight: .semibold))
             }
-            .foregroundStyle(.white.opacity(0.80))
-            .frame(height: 21)
-
+            .frame(height: 18).foregroundStyle(.white.opacity(0.9))
             Text(playedMinutes.hoursMinutesLabel)
-                .font(.system(size: 16, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.7)
-                .frame(height: 19, alignment: .leading)
-                .padding(.top, 3)
-
+                .font(.system(size: 16, weight: .semibold, design: .rounded)).monospacedDigit()
+                .frame(height: 23)
             Text(verbatim: sourceLabel)
-                .font(.system(size: 9))
-                .foregroundStyle(.white.opacity(0.65))
-                .frame(height: 12, alignment: .leading)
-                .padding(.top, 2)
-
-            Spacer(minLength: 0)
+                .font(.system(size: 9.5, weight: .medium)).foregroundStyle(.white.opacity(0.73))
+                .frame(height: 14)
         }
-        .padding(.vertical, 8)
-        .padding(.horizontal, 12)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 13).padding(.bottom, 7)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L10n.widget("Played %1$@ in 14 days", playedMinutes.hoursMinutesLabel) + ", " + sourceLabel)
+        .accessibilityLabel(L10n.widget(isPartial ? "Known in 14 days: %1$@" : "Played %1$@ in 14 days", playedMinutes.hoursMinutesLabel) + ", " + sourceLabel)
     }
 }
 
@@ -690,22 +812,31 @@ private struct DataAggregateCard: View {
                     // Center the connected rows beside the ring. One or two
                     // accounts should read as a deliberate composition, not
                     // as a three-row list with missing entries.
-                    VStack(alignment: .leading, spacing: 13) {
+                    VStack(alignment: .leading, spacing: snapshot.connectedPlatformCount > 3 ? 2 : 13) {
                         Spacer(minLength: 0)
-                        ForEach(snapshot.connectedPlatforms) { activity in
-                            HStack(spacing: 8) {
-                                PlatformMark(platform: activity.platform, size: 19)
-                                VStack(alignment: .leading, spacing: 2) {
-                                    Text(activity.playtimeLabel)
-                                        .font(.system(size: 13, weight: .semibold, design: .rounded))
-                                        .monospacedDigit()
-                                        .lineLimit(1)
-                                        .minimumScaleFactor(0.55)
-                                    Text(L10n.widget("%1$d%%", Int((Double(activity.playedMinutes) / Double(max(snapshot.totalPlayedMinutes, 1)) * 100).rounded())))
-                                        .font(.system(size: 8))
-                                        .foregroundStyle(.secondary)
+                        let visible = snapshot.connectedPlatformCount > 5 ? 4 : min(snapshot.connectedPlatformCount, 5)
+                        ForEach(Array(snapshot.connectedPlatforms.prefix(visible))) { activity in
+                            PlatformLink(platform: activity.platform) {
+                                HStack(spacing: 8) {
+                                    PlatformMark(platform: activity.platform, size: 19)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(activity.widgetPlaytimeLabel)
+                                            .font(.system(size: 13, weight: .semibold, design: .rounded))
+                                            .monospacedDigit()
+                                            .lineLimit(1)
+                                        Text(activity.hasPlaytime && snapshot.totalPlayedMinutes > 0
+                                             ? L10n.widget("%1$d%%", Int((Double(activity.playedMinutes) / Double(max(snapshot.totalPlayedMinutes, 1)) * 100).rounded()))
+                                             : "—")
+                                            .font(.system(size: 8))
+                                            .foregroundStyle(.secondary)
+                                    }
                                 }
                             }
+                        }
+                        if snapshot.connectedPlatformCount > visible {
+                            PlatformOverflow(count: snapshot.connectedPlatformCount - visible,
+                                             platforms: snapshot.connectedPlatforms.map(\.platform))
+                                .frame(height: 18)
                         }
                         if snapshot.connectedPlatforms.isEmpty {
                             Text(L10n.widget("Connect your gaming platforms"))
@@ -739,7 +870,7 @@ private struct DataAggregateCard: View {
                         Text(L10n.widget("Last played"))
                             .font(.system(size: 9, weight: .medium))
                             .foregroundStyle(.secondary)
-                        ForEach(Array(snapshot.lastPlayedRows.enumerated()), id: \.offset) { _, row in
+                        ForEach(Array(snapshot.lastPlayedRows.prefix(4).enumerated()), id: \.offset) { _, row in
                             HStack(spacing: 6) {
                                 Circle().fill(WidgetPalette.color(for: row.platform)).frame(width: 7, height: 7)
                                 Text(row.title)
@@ -806,16 +937,16 @@ private struct PlaytimeRing: View {
                     .rotationEffect(.degrees(-90))
             }
             VStack(spacing: 0) {
-                Text(snapshot.playtimeLabel)
+                Text(snapshot.widgetPlaytimeLabel)
                     .font(.system(size: 19, weight: .semibold, design: .rounded))
-                Text(L10n.widget("Total"))
+                Text(L10n.widget(snapshot.playtimeCoverage.isPartial ? "Known" : "Total"))
                     .font(.system(size: 9))
                     .foregroundStyle(.secondary)
             }
             .frame(width: 110)
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L10n.widget("Total playtime %1$@", snapshot.playtimeLabel))
+        .accessibilityLabel(L10n.widget("Total playtime %1$@", snapshot.widgetPlaytimeLabel))
     }
 
     private func start(for platform: GamePlatform) -> CGFloat {
@@ -839,32 +970,6 @@ private struct EmptyGameCover: View {
         .foregroundStyle(.secondary)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(.gray.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
-    }
-}
-
-/// The A1 shelf shows cover art without cramped text overlays.
-private struct HeroRecentCover: View {
-    let game: FeaturedGame
-    var isFeatured = false
-
-    var body: some View {
-        GeometryReader { geometry in
-            GameArtwork(name: game.artworkName, role: .cover, maxPixelSize: 240)
-                .scaledToFill()
-                .frame(width: geometry.size.width, height: geometry.size.height)
-                .clipped()
-                .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .strokeBorder(.white.opacity(isFeatured ? 0.85 : 0.18), lineWidth: isFeatured ? 1.5 : 0.6)
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    PlatformBrandLogo(platform: game.platform, size: 18)
-                        .padding(4)
-                }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(game.title), \(game.platform.title)")
     }
 }
 
@@ -919,10 +1024,11 @@ private struct PlatformAggregateCard: View {
 
                 HStack(spacing: 10) {
                     VStack(alignment: .leading, spacing: 13) {
-                        MetricLine(icon: "clock", value: snapshot.playtimeLabel, label: L10n.widget("Total Playtime"))
-                        MetricLine(icon: "gamecontroller", value: snapshot.hasData ? snapshot.totalGameCount.localizedGrouped : "—", label: L10n.widget("Games"))
+                        MetricLine(icon: "clock", value: snapshot.widgetPlaytimeLabel, label: snapshot.widgetPlaytimeTitle)
+                        MetricLine(icon: "gamecontroller", value: snapshot.hasData ? snapshot.widgetGameCountLabel : "—", label: snapshot.widgetGameCountTitle)
                         if snapshot.hasFortnightDataSource {
-                            MetricLine(icon: "calendar", value: snapshot.fortnightPlayedMinutes.hoursLabelRoundedUp, label: L10n.widget("Last 14 Days"))
+                            MetricLine(icon: "calendar", value: snapshot.fortnightPlayedMinutes.hoursLabelRoundedUp,
+                                       label: L10n.widget(snapshot.periodCoverage?.isPartial == true ? "Known last 14 days" : "Last 14 Days"))
                         }
                         Spacer(minLength: 0)
                         // Account-wide completion rollup — Steam achievements
@@ -983,9 +1089,42 @@ private struct PlatformAggregateCard: View {
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(.white.opacity(0.06), in: RoundedRectangle(cornerRadius: 15))
                     } else {
-                        ForEach(snapshot.connectedPlatforms) { activity in
-                            PlatformPortrait(activity: activity, total: snapshot.totalPlayedMinutes, artworkName: snapshot.showcaseArtwork[activity.platform] ?? "", usesWideArtwork: snapshot.connectedPlatformCount == 1)
+                        if snapshot.connectedPlatformCount <= 3 {
+                            ForEach(snapshot.connectedPlatforms) { activity in
+                                PlatformLink(platform: activity.platform) {
+                                    PlatformPortrait(activity: activity, total: snapshot.totalPlayedMinutes, artworkName: snapshot.showcaseArtwork[activity.platform] ?? "", usesWideArtwork: snapshot.connectedPlatformCount == 1)
+                                }
                                 .frame(maxWidth: .infinity)
+                            }
+                        } else {
+                            GeometryReader { geometry in
+                                let activities = snapshot.connectedPlatforms
+                                let plan = WidgetPlatformCapacity(count: activities.count, availableWidth: geometry.size.width,
+                                                                  minimumColumnWidth: 82, maximumColumns: 3, maximumRows: 2)
+                                VStack(spacing: 6) {
+                                    ForEach(0..<plan.rows, id: \.self) { row in
+                                        HStack(spacing: 6) {
+                                            ForEach(0..<plan.columns, id: \.self) { column in
+                                                let index = row * plan.columns + column
+                                                if index < plan.visibleCount {
+                                                    let activity = activities[index]
+                                                    PlatformLink(platform: activity.platform) {
+                                                        CompactPlatformPortrait(activity: activity,
+                                                                                artworkName: snapshot.showcaseArtwork[activity.platform] ?? "")
+                                                    }
+                                                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                                } else if index == plan.visibleCount && plan.omittedCount > 0 {
+                                                    PlatformOverflow(count: plan.omittedCount, platforms: activities.map(\.platform))
+                                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                                } else {
+                                                    Color.clear.frame(maxWidth: .infinity)
+                                                }
+                                            }
+                                        }
+                                        .frame(maxHeight: .infinity)
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -993,6 +1132,36 @@ private struct PlatformAggregateCard: View {
             .padding(18)
             .foregroundStyle(.white)
         }
+    }
+}
+
+private struct CompactPlatformPortrait: View {
+    let activity: PlatformActivity
+    let artworkName: String
+
+    var body: some View {
+        GeometryReader { geometry in
+            ZStack(alignment: .bottomLeading) {
+                GameArtwork(name: artworkName, role: .portrait, maxPixelSize: 360)
+                    .scaledToFill()
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .clipped()
+                    .accessibilityHidden(true)
+                LinearGradient(colors: [.clear, .black.opacity(0.86)], startPoint: .center, endPoint: .bottom)
+                VStack(alignment: .leading, spacing: 3) {
+                    PlatformMark(platform: activity.platform, size: 20)
+                    Spacer(minLength: 0)
+                    Text(activity.platform.title).font(.system(size: 9, weight: .semibold))
+                    Text(activity.widgetPlaytimeLabel).font(.system(size: 12, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                }
+                .lineLimit(1)
+                .padding(7)
+            }
+            .clipShape(RoundedRectangle(cornerRadius: 10))
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L10n.widget("%1$@, %2$@", activity.platform.title, activity.widgetPlaytimeLabel))
     }
 }
 
@@ -1038,6 +1207,7 @@ private struct PlatformPortrait: View {
         case .steam: return "CoverSignalCity"
         case .nintendo: return "CoverHarborlight"
         case .playStation: return "CoverEmberGate"
+        default: return ""
         }
     }
 
@@ -1055,13 +1225,16 @@ private struct PlatformPortrait: View {
                     Spacer()
                     Text(activity.platform.title).font(.system(size: 10, weight: .semibold))
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        Text(activity.playtimeLabel)
-                            .font(.system(size: 16, weight: .semibold, design: .rounded))
-                            .minimumScaleFactor(0.7)
+                        Text(activity.widgetPlaytimeLabel)
+                            .font(.system(size: geometry.size.width < 130 ? 11 : 16, weight: .semibold, design: .rounded))
                             .lineLimit(1)
                         Spacer(minLength: 0)
-                        Text(activity.isConnected ? L10n.widget("%1$d%%", Int((Double(activity.playedMinutes) / Double(max(total, 1)) * 100).rounded())) : L10n.widget("Not connected"))
-                            .font(.system(size: 8))
+                        if geometry.size.width >= 130 {
+                            Text(activity.isConnected && activity.hasPlaytime && total > 0
+                                 ? L10n.widget("%1$d%%", Int((Double(activity.playedMinutes) / Double(total) * 100).rounded()))
+                                 : "—")
+                                .font(.system(size: 8))
+                        }
                     }
                     GeometryReader { bar in
                         Capsule().fill(.white.opacity(0.22))
@@ -1078,7 +1251,7 @@ private struct PlatformPortrait: View {
             .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.white.opacity(0.18)))
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L10n.widget("%1$@, %2$@", activity.platform.title, activity.isConnected ? activity.playtimeLabel : L10n.widget("Not connected")))
+        .accessibilityLabel(L10n.widget("%1$@, %2$@", activity.platform.title, activity.isConnected ? activity.widgetPlaytimeLabel : L10n.widget("Not connected")))
     }
 }
 
@@ -1131,21 +1304,24 @@ private struct GalleryAggregateCard: View {
                     // baselines instead of floating above them.
                     HStack(alignment: .bottom, spacing: 13) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(headlineMinutes.map { $0.hoursLabel } ?? "—")
+                            Text(activity.widgetPlaytimeLabel)
                                 .font(.system(size: 31, weight: .semibold, design: .rounded))
                                 .monospacedDigit()
-                            Text(L10n.widget("Total Playtime"))
+                            Text(snapshot.widgetPlaytimeTitle)
                                 .font(.system(size: 9))
                                 .foregroundStyle(.white.opacity(0.72))
                         }
                         Rectangle().fill(.white.opacity(0.20)).frame(width: 1, height: 37)
                         VStack(alignment: .leading, spacing: 2) {
                             Text(activity.isConnected ? activity.gameCountLabel : "—").font(.system(size: 20, weight: .semibold, design: .rounded))
-                            Text(L10n.widget("Games")).font(.system(size: 9)).foregroundStyle(.white.opacity(0.72))
+                            Text(snapshot.widgetGameCountTitle).font(.system(size: 9)).foregroundStyle(.white.opacity(0.72))
                         }
                         // Platform-flavored third metric: Steam shows the account
                         // achievement rollup, PSN shows the trophy rollup.
-                        Rectangle().fill(.white.opacity(0.20)).frame(width: 1, height: 37)
+                        if (platform == .steam && snapshot.platformProgress.steamTotal > 0)
+                            || (platform == .playStation && snapshot.platformProgress.trophyDefined > 0) {
+                            Rectangle().fill(.white.opacity(0.20)).frame(width: 1, height: 37)
+                        }
                         if platform == .steam, snapshot.platformProgress.steamTotal > 0 {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(L10n.widget("%1$d / %2$d", snapshot.platformProgress.steamEarned, snapshot.platformProgress.steamTotal))
@@ -1166,16 +1342,16 @@ private struct GalleryAggregateCard: View {
                             }
                         }
                         Spacer(minLength: 0)
-                        if let topGame = wallGames.first {
+                        if let latest = snapshot.lastPlayedRows.first(where: { $0.platform == platform }) {
                             VStack(alignment: .trailing, spacing: 2) {
                                 Text(L10n.widget("LAST PLAYED"))
                                     .font(.system(size: 8, weight: .semibold))
                                     .tracking(0.6)
                                     .foregroundStyle(.white.opacity(0.62))
-                                Text(topGame.title)
+                                Text(latest.title)
                                     .font(.system(size: 11, weight: .medium))
                                     .lineLimit(1)
-                                Text(topGame.lifetimeMinutes.hoursLabel)
+                                Text(RelativeTime.text(for: latest.date))
                                     .font(.system(size: 9))
                                     .foregroundStyle(.white.opacity(0.72))
                             }
@@ -1186,23 +1362,22 @@ private struct GalleryAggregateCard: View {
                     }
                     Spacer(minLength: 15)
                     HStack(spacing: 7) {
-                        ForEach(0..<5, id: \.self) { index in
-                            if index < wallGames.count {
-                                GalleryCover(game: wallGames[index])
-                                    .frame(maxWidth: .infinity)
-                            } else {
-                                EmptyGameCover()
-                            }
+                        ForEach(wallGames.prefix(5)) { game in
+                            GalleryCover(game: game)
+                                .frame(maxWidth: .infinity)
                         }
-                        ZStack {
-                            RoundedRectangle(cornerRadius: 10).fill(.white.opacity(0.10))
-                            VStack(spacing: 5) {
-                                Text(wallGames.count > 5 ? L10n.widget("+%1$d", wallGames.count - 5) : "—")
-                                    .font(.system(size: 18, weight: .semibold))
-                                Text(L10n.widget(wallGames.count > 5 ? "More" : "No more games")).font(.system(size: 9))
+                        if wallGames.isEmpty { EmptyGameCover() }
+                        if wallGames.count > 5 {
+                            ZStack {
+                                RoundedRectangle(cornerRadius: 10).fill(.white.opacity(0.10))
+                                VStack(spacing: 5) {
+                                    Text(L10n.widget("+%1$d", wallGames.count - 5))
+                                        .font(.system(size: 18, weight: .semibold))
+                                    Text(L10n.widget("More")).font(.system(size: 9))
+                                }
                             }
+                            .frame(maxWidth: .infinity)
                         }
-                        .frame(maxWidth: .infinity)
                     }
                     .frame(height: geometry.size.height * 0.50)
                 }
@@ -1228,18 +1403,18 @@ private struct GalleryCover: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(game.title).font(.system(size: 10, weight: .semibold)).lineLimit(1)
                     HStack(spacing: 4) {
-                        Text(game.lifetimeMinutes.hoursLabel)
+                        Text(game.hasPlaytime ? game.lifetimeMinutes.hoursLabel : "—")
                         // Steam carries per-game achievements, PSN carries
                         // trophies; Switch has neither and just shows playtime.
                         if let earned = game.achievementEarned, let total = game.achievementTotal, total > 0 {
                             Image(systemName: "rosette")
                                 .font(.system(size: 7, weight: .semibold))
-                            Text("\(earned)/\(total)")
+                            Text("\(earned.localizedGrouped)/\(total.localizedGrouped)")
                                 .monospacedDigit()
                         } else if let earned = game.trophyEarned, let defined = game.trophyDefined, defined > 0 {
                             Image(systemName: "trophy.fill")
                                 .font(.system(size: 7, weight: .semibold))
-                            Text("\(earned)/\(defined)")
+                            Text("\(earned.localizedGrouped)/\(defined.localizedGrouped)")
                                 .monospacedDigit()
                         }
                     }
@@ -1253,7 +1428,7 @@ private struct GalleryCover: View {
             .overlay(RoundedRectangle(cornerRadius: 10).strokeBorder(.white.opacity(0.18)))
         }
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L10n.widget("%1$@, %2$@", game.title, game.lifetimeMinutes.hoursLabel))
+        .accessibilityLabel(L10n.widget("%1$@, %2$@", game.title, game.hasPlaytime ? game.lifetimeMinutes.hoursLabel : "—"))
     }
 }
 
@@ -1284,25 +1459,25 @@ private struct MiniSummaryCard: View {
 
                 HStack(alignment: .firstTextBaseline, spacing: 0) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(snapshot.hasData ? snapshot.playtimeLabel : "—")
-                            .font(.system(size: 30, weight: .semibold, design: .rounded))
+                        Text(snapshot.hasData ? snapshot.widgetPlaytimeLabel : "—")
+                            .font(.system(size: width < 300 ? 23 : 30, weight: .semibold, design: .rounded))
                             .monospacedDigit()
-                        Text(L10n.widget("Total Playtime"))
+                        Text(snapshot.widgetPlaytimeTitle)
+                            .font(.system(size: 9))
+                            .foregroundStyle(.white.opacity(0.66))
+                    }
+                    .frame(width: (width - 32) * 0.60, alignment: .leading)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.6)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(snapshot.hasData ? snapshot.widgetGameCountLabel : "—")
+                            .font(.system(size: width < 300 ? 23 : 30, weight: .semibold, design: .rounded))
+                            .monospacedDigit()
+                        Text(snapshot.widgetGameCountTitle)
                             .font(.system(size: 9))
                             .foregroundStyle(.white.opacity(0.66))
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.6)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(snapshot.hasData ? snapshot.totalGameCount.localizedGrouped : "—")
-                            .font(.system(size: 30, weight: .semibold, design: .rounded))
-                            .monospacedDigit()
-                        Text(L10n.widget("Games"))
-                            .font(.system(size: 9))
-                            .foregroundStyle(.white.opacity(0.66))
-                    }
-                    .frame(width: width * 0.22, alignment: .leading)
                     .lineLimit(1)
                     .minimumScaleFactor(0.6)
                 }
@@ -1318,16 +1493,33 @@ private struct MiniSummaryCard: View {
                             .frame(maxWidth: .infinity, maxHeight: .infinity)
                             .background(.white.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
                     } else {
-                        if snapshot.connectedPlatformCount == 1 {
-                            Spacer(minLength: 0)
-                        }
-                        ForEach(snapshot.connectedPlatforms) { activity in
-                            MiniPlatformPill(activity: activity)
-                                .frame(width: snapshot.connectedPlatformCount == 1 ? min(width - 32, 170) : nil)
-                                .frame(maxWidth: snapshot.connectedPlatformCount == 1 ? nil : .infinity)
-                        }
-                        if snapshot.connectedPlatformCount == 1 {
-                            Spacer(minLength: 0)
+                        let activities = snapshot.connectedPlatforms
+                        if activities.count <= 3 {
+                            if activities.count == 1 { Spacer(minLength: 0) }
+                            ForEach(activities) { activity in
+                                PlatformLink(platform: activity.platform) {
+                                    MiniPlatformPill(activity: activity)
+                                }
+                                .frame(width: activities.count == 1 ? min(width - 32, 170) : nil)
+                                .frame(maxWidth: activities.count == 1 ? nil : .infinity)
+                            }
+                            if activities.count == 1 { Spacer(minLength: 0) }
+                        } else {
+                            let plan = WidgetPlatformCapacity(count: activities.count, availableWidth: width - 32,
+                                                              minimumColumnWidth: 42, maximumColumns: 7, maximumRows: 1)
+                            ForEach(0..<(plan.visibleCount + (plan.omittedCount > 0 ? 1 : 0)), id: \.self) { index in
+                                if index < plan.visibleCount {
+                                    let activity = activities[index]
+                                    PlatformLink(platform: activity.platform) {
+                                        MiniCompactPlatformPill(activity: activity,
+                                                                showsValue: (width - 32) / CGFloat(plan.columns) >= 64)
+                                    }
+                                    .frame(maxWidth: .infinity)
+                                } else {
+                                    PlatformOverflow(count: plan.omittedCount, platforms: activities.map(\.platform))
+                                        .frame(maxWidth: .infinity)
+                                }
+                            }
                         }
                     }
                 }
@@ -1339,6 +1531,30 @@ private struct MiniSummaryCard: View {
         }
         .environment(\.colorScheme, .dark)
         .accessibilityElement(children: .contain)
+    }
+}
+
+private struct MiniCompactPlatformPill: View {
+    let activity: PlatformActivity
+    let showsValue: Bool
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            if showsValue {
+                HStack(spacing: 3) {
+                    PlatformBrandLogo(platform: activity.platform, size: 20)
+                    Text(activity.widgetPlaytimeLabel)
+                        .font(.system(size: 10, weight: .semibold, design: .rounded))
+                        .monospacedDigit()
+                        .fixedSize(horizontal: true, vertical: false)
+                }
+            }
+            PlatformBrandLogo(platform: activity.platform, size: 20)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(WidgetPalette.color(for: activity.platform).opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(L10n.widget("%1$@, %2$@", activity.platform.title, activity.widgetPlaytimeLabel))
     }
 }
 
@@ -1366,10 +1582,12 @@ private struct MiniPlatformCard: View {
                 GameArtwork(name: snapshot.showcaseArtwork[platform] ?? "", role: .hero, maxPixelSize: 720)
                     .scaledToFill()
                     .frame(width: geometry.size.width, height: geometry.size.height)
-                    .opacity(0.28)
+                    .opacity(0.85)
                     .clipped()
                     .accessibilityHidden(true)
-                LinearGradient(colors: [WidgetPalette.ink.opacity(0.86), WidgetPalette.color(for: platform).opacity(0.55), WidgetPalette.ink.opacity(0.88)], startPoint: .topLeading, endPoint: .bottomTrailing)
+                LinearGradient(colors: [WidgetPalette.ink.opacity(0.92), WidgetPalette.ink.opacity(0.25), WidgetPalette.ink.opacity(0.72)],
+                               startPoint: .leading, endPoint: .trailing)
+                LinearGradient(colors: [.black.opacity(0.18), .clear, .black.opacity(0.68)], startPoint: .top, endPoint: .bottom)
                 VStack(alignment: .leading, spacing: 0) {
                     HStack(spacing: 7) {
                         PlatformBrandLogo(platform: platform, size: 20)
@@ -1381,10 +1599,10 @@ private struct MiniPlatformCard: View {
                     Spacer(minLength: 0)
                     HStack(alignment: .firstTextBaseline, spacing: 0) {
                         VStack(alignment: .leading, spacing: 2) {
-                            Text(activity.isConnected && activity.hasPlaytime ? activity.playedMinutes.hoursLabel : "—")
+                            Text(activity.widgetPlaytimeLabel)
                                 .font(.system(size: 27, weight: .semibold, design: .rounded))
                                 .monospacedDigit()
-                            Text(L10n.widget("Total Playtime"))
+                            Text(snapshot.widgetPlaytimeTitle)
                                 .font(.system(size: 9))
                                 .foregroundStyle(.white.opacity(0.66))
                         }
@@ -1393,7 +1611,7 @@ private struct MiniPlatformCard: View {
                             Text(activity.isConnected ? activity.gameCountLabel : "—")
                                 .font(.system(size: 20, weight: .semibold, design: .rounded))
                                 .monospacedDigit()
-                            Text(L10n.widget("Games"))
+                            Text(snapshot.widgetGameCountTitle)
                                 .font(.system(size: 9))
                                 .foregroundStyle(.white.opacity(0.66))
                         }
@@ -1414,7 +1632,7 @@ private struct MiniPlatformCard: View {
                                     .lineLimit(1)
                                     .truncationMode(.tail)
                                 Spacer(minLength: 0)
-                                Text(game.lifetimeMinutes.hoursLabel)
+                                Text(game.hasPlaytime ? game.lifetimeMinutes.hoursLabel : "—")
                                     .font(.system(size: 10, weight: .semibold, design: .rounded))
                                     .monospacedDigit()
                                     .foregroundStyle(.white.opacity(0.85))
@@ -1442,18 +1660,21 @@ private struct MiniPlatformPill: View {
     let activity: PlatformActivity
 
     var body: some View {
-        HStack(spacing: 6) {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 6) {
+                PlatformBrandLogo(platform: activity.platform, size: 20)
+                Text(activity.widgetPlaytimeLabel)
+                    .font(.system(size: 12, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+                    .fixedSize(horizontal: true, vertical: false)
+            }
             PlatformBrandLogo(platform: activity.platform, size: 20)
-            Text(activity.playtimeLabel)
-                .font(.system(size: 12, weight: .semibold, design: .rounded))
-                .monospacedDigit()
-                .lineLimit(1)
-                .minimumScaleFactor(0.55)
         }
         .padding(.horizontal, 7)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
-        .background(WidgetPalette.color(for: activity.platform).opacity(0.30), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+        .background(.white.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
+        .background(WidgetPalette.color(for: activity.platform).opacity(0.32), in: RoundedRectangle(cornerRadius: 8))
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(L10n.widget("%1$@, %2$@", activity.platform.title, activity.playtimeLabel))
+        .accessibilityLabel(L10n.widget("%1$@, %2$@", activity.platform.title, activity.widgetPlaytimeLabel))
     }
 }

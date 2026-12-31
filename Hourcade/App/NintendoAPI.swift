@@ -69,18 +69,24 @@ enum NintendoAPI {
     /// The sign-in ends on `npf<clientID>://auth#session_token_code=…&state=…`; the
     /// code lives in the fragment because Nintendo never hosts that page anywhere.
     static func sessionTokenCode(from url: URL, expectedState: String) throws -> String {
-        guard url.scheme?.lowercased() == callbackURLScheme,
-              url.host?.lowercased() == "auth",
-              let fragment = url.fragment, !fragment.isEmpty
+        guard let callback = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              callback.scheme?.lowercased() == callbackURLScheme,
+              callback.host?.lowercased() == "auth",
+              callback.percentEncodedHost?.lowercased() == "auth",
+              callback.percentEncodedPath.isEmpty || callback.percentEncodedPath == "/",
+              callback.user == nil, callback.password == nil, callback.port == nil,
+              callback.query == nil,
+              let fragment = callback.percentEncodedFragment, !fragment.isEmpty,
+              !expectedState.isEmpty
         else { throw NintendoError.invalidCallback }
-
-        let items = fragment.split(separator: "&").reduce(into: [String: String]()) { partial, pair in
-            let keyAndValue = pair.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
-            guard keyAndValue.count == 2 else { return }
-            partial[String(keyAndValue[0])] = keyAndValue[1].removingPercentEncoding
-        }
-        guard items["state"] == expectedState, !expectedState.isEmpty,
-              let code = nonempty(items["session_token_code"])
+        var fragmentComponents = URLComponents()
+        fragmentComponents.percentEncodedQuery = fragment
+        let items = fragmentComponents.queryItems ?? []
+        let states = items.filter { $0.name == "state" }
+        let codes = items.filter { $0.name == "session_token_code" }
+        guard states.count == 1, states.first?.value == expectedState,
+              codes.count == 1, !items.contains(where: { $0.name == "error" }),
+              let code = nonempty(codes.first?.value)
         else { throw NintendoError.invalidCallback }
         return code
     }
@@ -178,7 +184,7 @@ enum NintendoAPI {
         .map { formEncoded($0.key) + "=" + formEncoded($0.value) }
         .joined(separator: "&")
         .data(using: .utf8)
-        let response: SessionTokenResponse = try await decode(request)
+        let response: SessionTokenResponse = try await decode(request, stage: .nintendoLogin)
         guard let token = nonempty(response.session_token) else { throw NintendoError.badResponse }
         return token
     }
@@ -193,7 +199,7 @@ enum NintendoAPI {
             "session_token": sessionToken,
             "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer-session-token",
         ])
-        return try await decode(request)
+        return try await decode(request, stage: .nintendoToken)
     }
 
     private static func accountProfile(accessToken: String) async throws -> (name: String?, avatar: URL?) {
@@ -202,7 +208,7 @@ enum NintendoAPI {
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         do {
-            let profile: AccountProfile = try await decode(request)
+            let profile: AccountProfile = try await decode(request, stage: .nintendoProfile)
             return (nonempty(profile.nickname), nonempty(profile.iconUri).flatMap(URL.init(string:)))
         } catch is CancellationError {
             throw CancellationError()
@@ -217,21 +223,41 @@ enum NintendoAPI {
         request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue(locale, forHTTPHeaderField: "Gentry-Locale")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
-        let response: PlayHistoriesResponse = try await decode(request)
+        let response: PlayHistoriesResponse = try await decode(request, stage: .nintendoHistory)
+        return games(from: response, now: .now)
+    }
 
+    /// 供离线样例与网络读取共用同一份缺失值处理。
+    static func parsePlayHistories(_ data: Data, now: Date = .now) throws -> [NintendoGame] {
+        let response = try JSONDecoder().decode(PlayHistoriesResponse.self, from: data)
+        return games(from: response, now: now)
+    }
+
+    private static func games(from response: PlayHistoriesResponse, now: Date) -> [NintendoGame] {
         // The two-week column is derived from the daily records the API ships
         // alongside the totals; whatever window they cover is what we sum.
         var fortnight: [String: Int] = [:]
+        var unknownTitles = Set<String>()
+        var completeDailyRecords = response.recentPlayHistories != nil
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "en_US_POSIX")
         formatter.dateFormat = "yyyy-MM-dd"
         formatter.timeZone = .current
-        let cutoff = formatter.string(from: Date(timeIntervalSinceNow: -14 * 86_400))
+        formatter.isLenient = false
+        let cutoff = formatter.string(from: now.addingTimeInterval(-14 * 86_400))
         for day in response.recentPlayHistories ?? [] {
-            guard let playedDate = day.playedDate, String(playedDate.prefix(10)) >= cutoff else { continue }
-            for record in day.dailyPlayHistories ?? [] {
-                guard let titleId = nonempty(record.titleId) else { continue }
-                fortnight[titleId, default: 0] += max(record.totalPlayedMinutes ?? 0, 0)
+            guard let playedDate = day.playedDate else { completeDailyRecords = false; continue }
+            let date = String(playedDate.prefix(10))
+            guard formatter.date(from: date) != nil else { completeDailyRecords = false; continue }
+            guard date >= cutoff else { continue }
+            guard let records = day.dailyPlayHistories else { completeDailyRecords = false; continue }
+            for record in records {
+                guard let titleId = nonempty(record.titleId) else { completeDailyRecords = false; continue }
+                guard let minutes = record.totalPlayedMinutes, minutes >= 0 else {
+                    unknownTitles.insert(titleId)
+                    continue
+                }
+                fortnight[titleId, default: 0] += minutes
             }
         }
 
@@ -244,7 +270,9 @@ enum NintendoAPI {
                 firstPlayedAt: unixSeconds(entry.firstPlayedAt),
                 lastPlayedAt: unixSeconds(entry.lastPlayedAt),
                 fortnightMinutes: fortnight[entry.titleId] ?? 0,
-                titleId: nonempty(entry.titleId)
+                titleId: nonempty(entry.titleId),
+                hasLifetimeMinutes: entry.totalPlayedMinutes.map { $0 >= 0 } ?? false,
+                hasFortnightMinutes: completeDailyRecords && nonempty(entry.titleId) != nil && !unknownTitles.contains(entry.titleId)
             )
         }
     }
@@ -280,16 +308,22 @@ enum NintendoAPI {
         }
     }
 
-    private static func decode<T: Decodable>(_ request: URLRequest) async throws -> T {
+    private static func decode<T: Decodable>(_ request: URLRequest, stage: AccountRequestFailure.Stage) async throws -> T {
         let (data, http) = try await data(for: request)
-        guard (200..<300).contains(http.statusCode) else { throw responseError(http.statusCode) }
+        guard (200..<300).contains(http.statusCode) else {
+            let failure = AccountRequestFailure(stage: stage, status: http.statusCode, data: data)
+            failure.log()
+            if failure.rejectedCredential { throw NintendoError.expiredSession }
+            throw responseError(http.statusCode)
+        }
         guard let value = try? JSONDecoder().decode(T.self, from: data) else { throw NintendoError.badResponse }
         return value
     }
 
-    private static func responseError(_ status: Int) -> NintendoError {
+    static func responseError(_ status: Int) -> NintendoError {
         switch status {
-        case 401, 403: .expiredSession
+        case 401: .expiredSession
+        case 403: .accessDenied
         case 429: .rateLimited
         case 500...599: .serviceUnavailable
         default: .requestFailed
@@ -335,7 +369,7 @@ enum NintendoAPI {
 
 enum NintendoError: LocalizedError {
     case missingSession, expiredSession, unavailable, serviceUnavailable, badResponse
-    case requestFailed, rateLimited, invalidCallback
+    case requestFailed, rateLimited, invalidCallback, accessDenied
 
     var errorDescription: String? {
         switch self {
@@ -346,6 +380,7 @@ enum NintendoError: LocalizedError {
         case .badResponse: L10n.tr("Nintendo 返回的数据格式无法读取")
         case .requestFailed: L10n.tr("Nintendo 请求失败，请稍后重试")
         case .rateLimited: L10n.tr("Nintendo 请求过于频繁，请稍后重试")
+        case .accessDenied: L10n.tr("Nintendo 访问受限，请检查账号权限或隐私设置")
         case .invalidCallback: L10n.tr("Nintendo 登录回调验证失败，请重新登录")
         }
     }

@@ -27,6 +27,7 @@ final class UpdateService: NSObject, ObservableObject {
 
     override init() {
         super.init()
+        guard !DemoLibrary.enabled else { return }
         // startingUpdater: true → 随 App 启动即按 Sparkle 默认周期后台检查；
         // 把 canCheckForUpdates 桥接给 SwiftUI，供按钮响应式禁用。
         updaterController.updater

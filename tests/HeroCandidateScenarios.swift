@@ -90,6 +90,8 @@ enum HeroCandidateScenarios {
                                      playStation: PSNSnapshot(library: library, syncedAt: now)).gameSnapshot
         expect(merged, at: now, ["psn-unknown-duration", "psn-older"], "snapshot conversion preserves date without duration")
         precondition(merged.hasRecentHeroGames)
+        precondition(merged.showcaseArtwork[.playStation] == undatedDuration.featuredGame.artworkName)
+        precondition(merged.lastPlayedRows.first?.date == undatedDuration.lastPlayedDate)
         precondition(merged.fortnightPlayedMinutes == 0 && merged.fortnightSourceLabel.isEmpty,
                      "PSN lifetime minutes must not enter fortnight totals")
 
@@ -107,5 +109,94 @@ enum HeroCandidateScenarios {
         precondition(unknownPSN.backgroundHeroCandidates.isEmpty,
                      "missing PSN dates cannot establish a last-played background")
         print("23 hero selection and snapshot scenarios passed")
+
+        // 首次导入会把示例链接直接粘进输入框，也可能复制带查询参数的地址。
+        let steamID = "76561198000000000"
+        precondition(SteamProfile(" steamcommunity.com/id/sample/ ") == .vanity("sample"))
+        precondition(SteamProfile("https://www.steamcommunity.com/id/sample/?l=english") == .vanity("sample"))
+        precondition(SteamProfile(steamID) == .id(steamID))
+        precondition(SteamProfile("https://steamcommunity.com/profiles/\(steamID)") == .id(steamID))
+        for bad in ["", "steamcommunity.com.evil.example/id/sample", "steamcommunity.com/id/",
+                    "steamcommunity.com/profiles/123", "https://example.org@steamcommunity.com/id/sample",
+                    "ftp://steamcommunity.com/id/name"] {
+            precondition(SteamProfile(bad) == nil, bad)
+        }
+        for style in AggregateStyle.allCases {
+            precondition(AggregateStyle(widgetURL: style.widgetURL) == style)
+        }
+        precondition(AggregateStyle(widgetURL: URL(string: "hourcade://widget/invalid")!) == nil)
+        precondition(AggregateStyle(widgetURL: URL(string: "hourcade://other/mini")!) == nil)
+        precondition(AggregateStyle.galleryNintendo.platform == .nintendo)
+        precondition(AggregateStyle.playStationMini.platform == .playStation)
+        precondition(AggregateStyle.heroNoValue.platform == nil)
+        precondition(AggregateStyle.allCases.filter(\.isMedium).count == 4)
+
+        let hot = SteamGame(id: 100, name: "Hot", lifetimeMinutes: 600, fortnightMinutes: 250, lastPlayedAt: 10)
+        let latest = SteamGame(id: 200, name: "Latest", lifetimeMinutes: 30, fortnightMinutes: 20, lastPlayedAt: 20)
+        let data = WidgetSnapshots(steam: .init(library: .init(games: [hot, latest], recent: [hot, latest]), syncedAt: now),
+                                   nintendo: nil, playStation: nil).gameSnapshot
+        precondition(data.showcaseArtwork[.steam] == latest.featuredGame.artworkName)
+        precondition(data.galleryWalls[.steam]?.first?.id == hot.featuredGame.id)
+        precondition(data.lastPlayedRows.first?.title == latest.name)
+        print("Steam profile, widget route and last-played checks passed")
+
+        let fixed = Date(timeIntervalSince1970: 1_700_000_000)
+        let dated = (1...5).map { psn("date-\($0)", date: fixed.addingTimeInterval(-Double($0) * 60)) }
+        let primaries = (1...5).map { primary("candidate-\($0)", minutes: 200 - $0) }
+        let pool = snapshot(primary: primaries, psn: dated)
+        for count in WidgetRecentCount.allCases {
+            let resolved = WidgetDisplayOptions(recentCount: count).resolve(snapshot: pool, at: fixed)
+            let expected = count == .automatic ? 3 : count.rawValue
+            precondition(resolved.recentGames.count == expected, "近期封面数量 \(count)")
+            if count == .hidden {
+                precondition(resolved.featuredGame.id != "empty", "隐藏封面不隐藏背景")
+            }
+        }
+        let fixedBackground = WidgetDisplayOptions(recentCount: .five, showsFortnightStats: false, rotatesBackground: false)
+        let first = fixedBackground.resolve(snapshot: pool, at: fixed)
+        let later = fixedBackground.resolve(snapshot: pool, at: fixed.addingTimeInterval(900))
+        precondition(first.featuredGame.identity == later.featuredGame.identity, "关闭轮换跨时间槽固定背景")
+        precondition(first.recentGames.count == 5, "隐藏统计不改变近期游戏")
+        precondition(WidgetDisplayOptions(recentCount: .five).resolve(snapshot: snapshot(), at: fixed).featuredGame.id == "empty",
+                     "无候选时安全占位")
+        let insufficient = snapshot(primary: [primaries[0]], psn: dated)
+        precondition(insufficient.recentHeroCandidates(at: fixed, limit: 5).count == 5, "显式数量由日期候选补齐")
+        precondition(snapshot(psn: dated).recentHeroCandidates(at: fixed, limit: 5).count == 5, "纯日期来源填满容量")
+
+        var fixtures = WidgetSnapshots(steam: nil, nintendo: nil, playStation: nil)
+        let sources = (0..<7).map { GamePlatform(rawValue: "fixture\($0)")! }
+        for count in 0...7 {
+            fixtures.extraPlatforms = sources.prefix(count).enumerated().map { index, platform in
+                let game = PlatformGameRecord(id: "same-id", title: "fixture-\(index)", artworkName: "fixture-\(index)",
+                                              lifetimeMinutes: index == 0 ? 10_000 : index * 10,
+                                              fortnightMinutes: index == 0 ? 9_000 : index,
+                                              lastPlayedDate: fixed.addingTimeInterval(-Double(index + 1)))
+                return PlatformSnapshotRecord(platform: platform, isConnected: true, syncedAt: fixed,
+                                              count: 1, countScope: .played, supportsLifetimeMinutes: true,
+                                              supportsFortnightMinutes: true, games: [game])
+            }
+            let all = WidgetDisplayOptions().resolve(fixtures, at: fixed)
+            precondition(all.snapshot.connectedPlatformCount == count, "全部模式包含 \(count) 个来源")
+            let selected = WidgetDisplayOptions(selection: .selected(Set(sources.dropFirst().prefix(count))))
+                .resolve(fixtures, at: fixed)
+            precondition(!selected.snapshot.connectedPlatforms.contains { $0.platform == sources[0] }, "未选榜首来源")
+            precondition(!selected.snapshot.recentGames.contains { $0.platform == sources[0] }, "筛选先于近期截取")
+            precondition(!selected.snapshot.heroCandidates(at: fixed).contains { $0.id != "empty" && $0.platform == sources[0] },
+                         "未选来源不出现在背景")
+            let plan = WidgetPlatformCapacity(count: count, availableWidth: 420, minimumColumnWidth: 84,
+                                              maximumColumns: 3, maximumRows: 2)
+            precondition(plan.visibleCount + plan.omittedCount == count, "溢出计数包括所有所选来源")
+            precondition(plan.visibleCount + (plan.omittedCount > 0 ? 1 : 0) <= plan.columns * 2, "容量不超出两行")
+        }
+        let empty = WidgetDisplayOptions(selection: .selected([])).resolve(fixtures, at: fixed)
+        precondition(!empty.snapshot.hasData && empty.snapshot.recentGames.isEmpty, "指定空集合不泄漏全部来源")
+        let only = WidgetDisplayOptions(selection: .selected([sources[1]])).resolve(fixtures, at: fixed)
+        precondition(only.snapshot.connectedPlatforms.map(\.platform) == [sources[1]], "每个实例独立选择")
+        precondition(WidgetDisplayOptions().resolve(fixtures, at: fixed).snapshot.connectedPlatformCount == 7,
+                     "新增来源进入全部模式")
+        let url = WidgetDisplayOptions.platformsURL([sources[1], sources[3]])!
+        let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first?.value
+        precondition(url.host == "platforms" && query == "fixture1,fixture3", "溢出链接仅含所选稳定 ID")
+        print("Widget options, 0–7 platform capacity, selection and fixed rotation checks passed")
     }
 }

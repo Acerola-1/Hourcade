@@ -4,15 +4,27 @@ import AuthenticationServices
 @MainActor
 final class PSNWebLogin: NSObject, ASWebAuthenticationPresentationContextProviding {
     static let shared = PSNWebLogin()
-    private var session: ASWebAuthenticationSession?
+    private let defaults: UserDefaults
+    private let makeSession: BrowserAuthenticationSessionFactory
+    private var session: (any BrowserAuthenticationSession)?
     private var activeAttemptID: UUID?
     private var continuation: CheckedContinuation<String, Error>?
+
+    init(
+        defaults: UserDefaults = L10n.defaults,
+        makeSession: @escaping BrowserAuthenticationSessionFactory = makeBrowserAuthenticationSession
+    ) {
+        self.defaults = defaults
+        self.makeSession = makeSession
+        super.init()
+    }
 
     func authorize() async throws -> String {
         let attemptID = UUID()
         return try await withTaskCancellationHandler {
             try Task.checkCancellation()
             guard activeAttemptID == nil else { throw PSNLoginError.alreadyInProgress }
+            let mode = BrowserAuthorizationPreference.read(from: defaults)
             let state = UUID().uuidString
             return try await withCheckedThrowingContinuation { continuation in
                 // Cancellation can arrive between entering the handler and registering this attempt.
@@ -22,9 +34,10 @@ final class PSNWebLogin: NSObject, ASWebAuthenticationPresentationContextProvidi
                 }
                 activeAttemptID = attemptID
                 self.continuation = continuation
-                let auth = ASWebAuthenticationSession(
-                    url: PSNAPI.authorizationURL(state: state),
-                    callbackURLScheme: PSNAPI.callbackURLScheme
+                let auth = makeSession(
+                    PSNAPI.authorizationURL(state: state),
+                    PSNAPI.callbackURLScheme,
+                    self
                 // ASWebAuthenticationSession invokes this block on its own XPC queue, not
                 // the main actor. @Sendable keeps it nonisolated so it does not trap on
                 // entry; the body hops back with Task { @MainActor }.
@@ -51,8 +64,7 @@ final class PSNWebLogin: NSObject, ASWebAuthenticationPresentationContextProvidi
                         }
                     }
                 }
-                auth.presentationContextProvider = self
-                auth.prefersEphemeralWebBrowserSession = true
+                auth.prefersEphemeralWebBrowserSession = mode.prefersEphemeralSession
                 session = auth
                 if !auth.start() {
                     finish(attemptID, with: .failure(PSNLoginError.couldNotStart))

@@ -8,6 +8,8 @@ struct SteamGame: Identifiable, Codable, Sendable {
     // Unix timestamp from the API's `rtime_last_played`. Snapshots saved before
     // this field shipped have none and fall back to library order.
     var lastPlayedAt: Int? = nil
+    var hasLifetimeMinutes = true
+    var hasFortnightMinutes = true
 
     var lastPlayedDate: Date? {
         guard let lastPlayedAt, lastPlayedAt > 0 else { return nil }
@@ -15,7 +17,25 @@ struct SteamGame: Identifiable, Codable, Sendable {
     }
 
     var featuredGame: FeaturedGame {
-        FeaturedGame(id: String(id), title: name, platform: .steam, artworkName: "steam-\(id)", fortnightMinutes: fortnightMinutes, lifetimeMinutes: lifetimeMinutes)
+        FeaturedGame(id: String(id), title: name, platform: .steam, artworkName: "steam-\(id)", fortnightMinutes: fortnightMinutes, lifetimeMinutes: lifetimeMinutes, lastPlayedDate: lastPlayedDate, hasPlaytime: hasLifetimeMinutes)
+    }
+}
+
+extension SteamGame {
+    private enum CodingKeys: String, CodingKey {
+        case id, name, lifetimeMinutes, fortnightMinutes, lastPlayedAt, hasLifetimeMinutes, hasFortnightMinutes
+    }
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        id = try values.decode(Int.self, forKey: .id)
+        name = try values.decode(String.self, forKey: .name)
+        let lifetime = try values.decodeIfPresent(Int.self, forKey: .lifetimeMinutes)
+        let fortnight = try values.decodeIfPresent(Int.self, forKey: .fortnightMinutes)
+        lifetimeMinutes = lifetime ?? 0
+        fortnightMinutes = fortnight ?? 0
+        lastPlayedAt = try values.decodeIfPresent(Int.self, forKey: .lastPlayedAt)
+        hasLifetimeMinutes = try values.decodeIfPresent(Bool.self, forKey: .hasLifetimeMinutes) ?? (lifetime != nil)
+        hasFortnightMinutes = try values.decodeIfPresent(Bool.self, forKey: .hasFortnightMinutes) ?? (fortnight != nil)
     }
 }
 
@@ -73,7 +93,7 @@ struct SteamSnapshot: Codable, Sendable {
             ],
             recentGames: recentGames,
             fortnightGames: library.recent.map(\.featuredGame),
-            allTimeTopGame: library.games.max(by: { $0.lifetimeMinutes < $1.lifetimeMinutes })?.featuredGame ?? .empty,
+            allTimeTopGame: library.games.filter(\.hasLifetimeMinutes).max(by: { $0.lifetimeMinutes < $1.lifetimeMinutes })?.featuredGame ?? .empty,
             totalGameCount: library.games.count,
             updatedAt: syncedAt,
             avatarName: library.player?.avatarName
@@ -99,20 +119,86 @@ enum SteamWidgetStore {
     }
 }
 
-enum GamePlatform: String, CaseIterable, Identifiable, Codable, Sendable {
-    case nintendo
-    case playStation
-    case steam
+/// 稳定的来源标识；未注册的合法值也可读取，但不会自动展示。
+struct GamePlatform: RawRepresentable, Hashable, Identifiable, Codable, Sendable {
+    let rawValue: String
+
+    init?(rawValue: String) {
+        guard !rawValue.isEmpty, rawValue.utf8.count <= 64,
+              rawValue.utf8.allSatisfy({ (48...57).contains($0) || (65...90).contains($0) ||
+                  (97...122).contains($0) || $0 == 45 || $0 == 95 }) else { return nil }
+        self.rawValue = rawValue
+    }
+
+    init(from decoder: Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        let value = try container.decode(String.self)
+        guard let platform = Self(rawValue: value) else {
+            throw DecodingError.dataCorruptedError(in: container, debugDescription: "无效的平台标识")
+        }
+        self = platform
+    }
+
+    func encode(to encoder: Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(rawValue)
+    }
+
+    static let steam = GamePlatform(rawValue: "steam")!
+    static let nintendo = GamePlatform(rawValue: "nintendo")!
+    static let playStation = GamePlatform(rawValue: "playStation")!
+    static var allCases: [GamePlatform] { PlatformCatalog.published.entries.map(\.platform) }
 
     var id: String { rawValue }
+    var title: String { PlatformCatalog.published.registration(for: self)?.title ?? rawValue }
+    var logoAsset: String? { PlatformCatalog.published.registration(for: self)?.logoAsset }
+}
 
-    var title: String {
-        switch self {
-        case .nintendo: "Nintendo"
-        case .playStation: "PlayStation"
-        case .steam: "Steam"
+struct PlatformCapabilities: OptionSet, Codable, Sendable {
+    let rawValue: Int
+    static let library = Self(rawValue: 1 << 0)
+    static let recentDates = Self(rawValue: 1 << 1)
+    static let lifetimeMinutes = Self(rawValue: 1 << 2)
+    static let fortnightMinutes = Self(rawValue: 1 << 3)
+    static let achievements = Self(rawValue: 1 << 4)
+    static let trophies = Self(rawValue: 1 << 5)
+    static let presence = Self(rawValue: 1 << 6)
+}
+
+struct PlatformRegistration: Sendable {
+    let platform: GamePlatform
+    let title: String
+    let logoAsset: String?
+    let symbol: String
+    let colorToken: String
+    let capabilities: PlatformCapabilities
+}
+
+/// 显式、不可变的有序目录；测试可通过单独实例注入来源。
+struct PlatformCatalog: Sendable {
+    enum RegistrationError: Error, Equatable { case duplicate(GamePlatform) }
+    let entries: [PlatformRegistration]
+
+    init(_ entries: [PlatformRegistration]) throws {
+        var seen = Set<GamePlatform>()
+        for entry in entries where !seen.insert(entry.platform).inserted {
+            throw RegistrationError.duplicate(entry.platform)
         }
+        self.entries = entries
     }
+
+    func registration(for platform: GamePlatform) -> PlatformRegistration? {
+        entries.first { $0.platform == platform }
+    }
+
+    static let published = try! PlatformCatalog([
+        .init(platform: .steam, title: "Steam", logoAsset: "SteamLogo", symbol: "gamecontroller.fill", colorToken: "steam",
+              capabilities: [.library, .recentDates, .lifetimeMinutes, .fortnightMinutes, .achievements, .presence]),
+        .init(platform: .nintendo, title: "Nintendo", logoAsset: "NintendoSwitchLogo", symbol: "switch.2", colorToken: "nintendo",
+              capabilities: [.library, .recentDates, .lifetimeMinutes, .fortnightMinutes]),
+        .init(platform: .playStation, title: "PlayStation", logoAsset: "PlayStationLogo", symbol: "playstation.logo", colorToken: "playStation",
+              capabilities: [.library, .recentDates, .lifetimeMinutes, .trophies])
+    ])
 }
 
 enum AggregateStyle: String, CaseIterable, Identifiable, Sendable {
@@ -159,6 +245,29 @@ enum AggregateStyle: String, CaseIterable, Identifiable, Sendable {
         }
     }
 
+    var platform: GamePlatform? {
+        switch self {
+        case .gallery, .steamMini: .steam
+        case .galleryNintendo, .nintendoMini: .nintendo
+        case .galleryPlayStation, .playStationMini: .playStation
+        default: nil
+        }
+    }
+
+    var isMedium: Bool {
+        switch self {
+        case .mini, .steamMini, .nintendoMini, .playStationMini: true
+        default: false
+        }
+    }
+
+    var widgetURL: URL { URL(string: "hourcade://widget/\(rawValue)")! }
+
+    init?(widgetURL url: URL) {
+        guard url.scheme == "hourcade", url.host == "widget", url.pathComponents.count == 2 else { return nil }
+        self.init(rawValue: url.lastPathComponent)
+    }
+
     var liveWidgetKind: String { "Hourcade.Live.\(rawValue)" }
 }
 
@@ -168,14 +277,29 @@ struct PlatformActivity: Identifiable, Sendable {
     let gameCount: Int
     var isConnected = true
     var hasPlaytime = true
+    var hasGameCount = true
+    var countScope: GameCountScope = .library
+    var playtimeCoverage: PlaytimeCoverage? = nil
 
     var id: GamePlatform { platform }
     var playtimeLabel: String { isConnected && hasPlaytime ? playedMinutes.hoursLabel : "—" }
-    var gameCountLabel: String { isConnected ? gameCount.localizedGrouped : "—" }
+    var gameCountLabel: String { isConnected && hasGameCount ? gameCount.localizedGrouped : "—" }
 
     static func disconnected(_ platform: GamePlatform) -> PlatformActivity {
         PlatformActivity(platform: platform, playedMinutes: 0, gameCount: 0, isConnected: false)
     }
+}
+
+enum GameCountScope: String, Codable, Hashable, Sendable {
+    case library, played, unknown
+}
+
+/// nil 表示没有可用时长；部分覆盖时保留已知合计，不把未知算作零。
+struct PlaytimeCoverage: Codable, Sendable {
+    let knownMinutes: Int?
+    let knownRecords: Int
+    let totalRecords: Int
+    var isPartial: Bool { knownMinutes != nil && knownRecords < totalRecords }
 }
 
 struct RecentGame: Identifiable, Sendable {
@@ -184,6 +308,7 @@ struct RecentGame: Identifiable, Sendable {
     let platform: GamePlatform
     let artworkName: String
     let weekMinutes: Int
+    var identity: String { "\(platform.rawValue):\(id)" }
 }
 
 struct FeaturedGame: Identifiable, Sendable {
@@ -205,12 +330,16 @@ struct FeaturedGame: Identifiable, Sendable {
     // False when the platform knows the title but not its minutes (PSN omits
     // `playDuration` for some titles). Keeps "unknown" from rendering as "0h".
     var hasPlaytime: Bool = true
+    var identity: String { "\(platform.rawValue):\(id)" }
 
-    /// A1's headline: this title's own lifetime playtime. Ceiling-rounded so a
-    /// fresh sub-hour session never reads as an ugly "0h".
+    /// 不足一小时向上取整，未知时长保留为空。
+    var lifetimeHours: Int? {
+        guard hasPlaytime else { return nil }
+        return max(0, lifetimeMinutes).roundedUpHours
+    }
+
     var playtimeLabel: String {
-        guard hasPlaytime else { return "—" }
-        return lifetimeMinutes > 0 ? lifetimeMinutes.hoursLabelRoundedUp : 0.hoursLabel
+        lifetimeHours.map { L10n.widget("%@h", $0.localizedGrouped) } ?? "—"
     }
 
     static var empty: FeaturedGame {
@@ -245,6 +374,26 @@ struct PlatformProgress: Codable, Sendable {
     }
 }
 
+extension PlatformProgress {
+    private enum CodingKeys: String, CodingKey {
+        case steamEarned, steamTotal, trophyEarned, trophyDefined, trophyPlatinum, trophyGold, trophySilver, trophyBronze
+        case achievementsByGame, trophiesByTitle
+    }
+    init(from decoder: Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        steamEarned = try values.decodeIfPresent(Int.self, forKey: .steamEarned) ?? 0
+        steamTotal = try values.decodeIfPresent(Int.self, forKey: .steamTotal) ?? 0
+        trophyEarned = try values.decodeIfPresent(Int.self, forKey: .trophyEarned) ?? 0
+        trophyDefined = try values.decodeIfPresent(Int.self, forKey: .trophyDefined) ?? 0
+        trophyPlatinum = try values.decodeIfPresent(Int.self, forKey: .trophyPlatinum) ?? 0
+        trophyGold = try values.decodeIfPresent(Int.self, forKey: .trophyGold) ?? 0
+        trophySilver = try values.decodeIfPresent(Int.self, forKey: .trophySilver) ?? 0
+        trophyBronze = try values.decodeIfPresent(Int.self, forKey: .trophyBronze) ?? 0
+        achievementsByGame = try values.decodeIfPresent([String: [Int]].self, forKey: .achievementsByGame) ?? [:]
+        trophiesByTitle = try values.decodeIfPresent([String: [Int]].self, forKey: .trophiesByTitle) ?? [:]
+    }
+}
+
 struct GameSnapshot: Sendable {
     let playerName: String
     let platforms: [PlatformActivity]
@@ -276,15 +425,38 @@ struct GameSnapshot: Sendable {
     // app-side for the A2 card's activity panel. Row date is nil when unknown.
     var lastPlayedRows: [LastPlayedRow] = []
     var psnPlayedGames: [FeaturedGame] = []
+    var periodCoverage: PlaytimeCoverage? = nil
 
     var connectedPlatforms: [PlatformActivity] { platforms.filter(\.isConnected) }
     var connectedPlatformCount: Int { connectedPlatforms.count }
     var hasData: Bool { connectedPlatformCount > 0 }
     // Steam and Nintendo provide recent-play minutes; PSN does not.
     var hasFortnightDataSource: Bool {
-        connectedPlatforms.contains { $0.platform == .steam || $0.platform == .nintendo }
+        if let periodCoverage { return periodCoverage.knownMinutes != nil }
+        return connectedPlatforms.contains { $0.platform == .steam || $0.platform == .nintendo }
     }
-    var playtimeLabel: String { platforms.contains { $0.isConnected && $0.hasPlaytime } ? totalPlayedMinutes.hoursLabel : "—" }
+    var gameCountScopes: Set<GameCountScope> { Set(connectedPlatforms.filter(\.hasGameCount).map(\.countScope)) }
+    var gameCountIsPartial: Bool { connectedPlatforms.contains { !$0.hasGameCount } }
+    var playtimeCoverage: PlaytimeCoverage {
+        let connected = connectedPlatforms
+        let known = connected.compactMap { activity -> Int? in
+            if let coverage = activity.playtimeCoverage { return coverage.knownMinutes }
+            return activity.hasPlaytime ? activity.playedMinutes : nil
+        }
+        let records = connected.reduce(into: (known: 0, total: 0)) { result, activity in
+            if let coverage = activity.playtimeCoverage {
+                // 空库明确为零，作为一个已知来源计入覆盖。
+                result.known += coverage.totalRecords == 0 && coverage.knownMinutes != nil ? 1 : coverage.knownRecords
+                result.total += max(coverage.totalRecords, 1)
+            } else {
+                result.total += 1
+                if activity.hasPlaytime { result.known += 1 }
+            }
+        }
+        return PlaytimeCoverage(knownMinutes: known.isEmpty ? nil : known.reduce(0, +),
+                                knownRecords: records.known, totalRecords: records.total)
+    }
+    var playtimeLabel: String { playtimeCoverage.knownMinutes.map { $0.hoursLabel } ?? "—" }
     // Platforms actually contributing to the fortnight total; only Steam and
     // Nintendo expose period playtime; PSN's last-played date supplies no minutes.
     var recentPeriodTitle: String {
@@ -300,7 +472,7 @@ struct GameSnapshot: Sendable {
     static var empty: GameSnapshot {
         GameSnapshot(
             playerName: L10n.widget("Connect your gaming platforms"),
-            platforms: [.disconnected(.steam), .disconnected(.nintendo), .disconnected(.playStation)],
+            platforms: GamePlatform.allCases.map(PlatformActivity.disconnected),
             recentGames: [], fortnightGames: [], allTimeTopGame: .empty,
             totalGameCount: 0, updatedAt: .distantPast
         )
@@ -318,7 +490,9 @@ struct GameSnapshot: Sendable {
         recentHeroCandidates(at: .now)
     }
 
-    func recentHeroCandidates(at now: Date) -> [FeaturedGame] {
+    func recentHeroCandidates(at now: Date, limit: Int? = nil) -> [FeaturedGame] {
+        let capacity = max(0, limit ?? 3)
+        guard capacity > 0 else { return [] }
         let cutoff = now.addingTimeInterval(-14 * 86_400)
         let psn = psnGamesPlayed(at: now, since: cutoff)
         let connected = Set(connectedPlatforms.map(\.platform))
@@ -337,19 +511,20 @@ struct GameSnapshot: Sendable {
             .filter { seenPrimary.insert("\($0.platform.rawValue):\($0.id)").inserted }
         // With PSN as the only recent platform, show its latest titles in date
         // order. In a mixed pool it contributes only the most recent title.
-        if ranked.isEmpty { return Array(psn.prefix(3)) }
-        // PSN reserves the last available position, without comparing its
-        // lifetime minutes to the other platforms' recent-play minutes.
-        return Array(ranked.prefix(psn.isEmpty ? 3 : 2)) + Array(psn.prefix(1))
+        if ranked.isEmpty { return Array(psn.prefix(capacity)) }
+        // 至少两个位置时为仅有日期的 PSN 保留一个，不比较不同单位。
+        let reserve = !psn.isEmpty && capacity >= 2 ? 1 : 0
+        let primary = Array(ranked.prefix(capacity - reserve))
+        let dateSlots = limit == nil ? reserve : (reserve == 0 ? 0 : capacity - primary.count)
+        return primary + Array(psn.prefix(dateSlots))
     }
 
     private func psnGamesPlayed(at now: Date, since cutoff: Date? = nil) -> [FeaturedGame] {
-        guard connectedPlatforms.contains(where: { $0.platform == .playStation }) else { return [] }
+        let connected = Set(connectedPlatforms.map(\.platform))
         var seen = Set<String>()
         return psnPlayedGames
             .filter { game in
-                guard game.platform == .playStation,
-                      let date = game.lastPlayedDate else { return false }
+                guard connected.contains(game.platform), let date = game.lastPlayedDate else { return false }
                 return date <= now && (cutoff.map { date >= $0 } ?? true)
             }
             .sorted { lhs, rhs in
@@ -358,30 +533,35 @@ struct GameSnapshot: Sendable {
                 }
                 return lhs.id < rhs.id
             }
-            .filter { seen.insert($0.id).inserted }
+            .filter { seen.insert($0.identity).inserted }
     }
 
     var hasRecentHeroGames: Bool { !recentHeroCandidates.isEmpty }
 
     // With no recent play, give each connected platform one background. PSN
     // always uses its last-played date; Steam and Nintendo use lifetime playtime.
-    var backgroundHeroCandidates: [FeaturedGame] {
-        let psn = psnGamesPlayed(at: .now).first
+    var backgroundHeroCandidates: [FeaturedGame] { backgroundHeroCandidates(at: .now) }
+
+    func backgroundHeroCandidates(at now: Date) -> [FeaturedGame] {
+        let dateOnly = psnGamesPlayed(at: now)
         return connectedPlatforms.compactMap { activity in
-            if activity.platform == .playStation { return psn }
+            if activity.platform == .playStation { return dateOnly.first { $0.platform == activity.platform } }
+            if let latest = dateOnly.first(where: { $0.platform == activity.platform }) { return latest }
             return galleryWalls[activity.platform]?
-                .filter { $0.lifetimeMinutes > 0 }
+                .filter { $0.hasPlaytime && $0.lifetimeMinutes > 0 }
                 .max { $0.lifetimeMinutes < $1.lifetimeMinutes }
                 ?? platformHighlights.first {
-                    $0.platform == activity.platform && $0.lifetimeMinutes > 0
+                    $0.platform == activity.platform && $0.hasPlaytime && $0.lifetimeMinutes > 0
                 }
         }
     }
 
-    var heroCandidates: [FeaturedGame] {
-        let recent = recentHeroCandidates
+    var heroCandidates: [FeaturedGame] { heroCandidates(at: .now) }
+
+    func heroCandidates(at now: Date) -> [FeaturedGame] {
+        let recent = recentHeroCandidates(at: now)
         if !recent.isEmpty { return recent }
-        let backgrounds = backgroundHeroCandidates
+        let backgrounds = backgroundHeroCandidates(at: now)
         return backgrounds.isEmpty ? [.empty] : backgrounds
     }
 
@@ -411,11 +591,10 @@ enum RelativeTime {
 }
 
 extension Int {
-    /// Chinese convention: four-digit values (1000–9999) are written without a
-    /// thousands separator ("4175 小时", not "4,175 小时"). Larger values keep
-    /// grouping, and other languages are untouched.
+    fileprivate var roundedUpHours: Int { self / 60 + (self % 60 > 0 ? 1 : 0) }
+
     var localizedGrouped: String {
-        let suppress = L10n.locale.identifier.hasPrefix("zh") && abs(self) < 10_000
+        let suppress = L10n.locale.identifier.hasPrefix("zh")
         return formatted(.number.locale(L10n.locale).grouping(suppress ? .never : .automatic))
     }
 
@@ -424,7 +603,7 @@ extension Int {
     // reads as "1h" instead of an ugly "0h".
     var hoursLabelRoundedUp: String {
         guard self > 0 else { return "0" }
-        return L10n.widget("%@h", ((self + 59) / 60).localizedGrouped)
+        return L10n.widget("%@h", roundedUpHours.localizedGrouped)
     }
     var hoursMinutesLabel: String { L10n.widget("%dh %dm", self / 60, self % 60) }
 }
@@ -451,5 +630,30 @@ extension Array where Element == GamePlatform {
     func uniqued() -> [GamePlatform] {
         var seen = Set<GamePlatform>()
         return filter { seen.insert($0).inserted }
+    }
+}
+
+/// 输入提示、提交按钮和实际查询共用解析规则，支持从客户端复制的不带协议链接。
+enum SteamProfile: Equatable {
+    case id(String)
+    case vanity(String)
+
+    init?(_ input: String) {
+        func isID(_ text: String) -> Bool {
+            text.utf8.count == 17 && text.utf8.allSatisfy { (48...57).contains($0) }
+        }
+        let value = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        if isID(value) { self = .id(value); return }
+        let address = value.contains("://") ? value : "https://" + value
+        guard let url = URL(string: address), let scheme = url.scheme?.lowercased(),
+              ["http", "https"].contains(scheme), let host = url.host?.lowercased(),
+              ["steamcommunity.com", "www.steamcommunity.com"].contains(host),
+              url.user == nil, url.password == nil else { return nil }
+        let parts = url.pathComponents.filter { $0 != "/" }
+        guard parts.count >= 2 else { return nil }
+        if parts[0] == "profiles", isID(parts[1]) { self = .id(parts[1]) }
+        else if parts[0] == "id", !parts[1].isEmpty, !parts[1].contains(where: \.isWhitespace) {
+            self = .vanity(parts[1])
+        } else { return nil }
     }
 }

@@ -1,162 +1,420 @@
 import SwiftUI
 
-/// The sidebar page hosting the widget gallery, titled 桌面组件预览.
-struct WidgetPreviewPage: View {
-    var body: some View {
-        PageShell(title: L10n.tr("桌面组件预览"), eyebrow: L10n.tr("设计"), subtitle: L10n.tr("按组件尺寸分组；预览使用真实同步数据。添加或更换组件请在桌面右键菜单中进行。")) {
-            WidgetStudioView()
-        }
+private extension AggregateStyle {
+    var previewSize: CGSize {
+        isMedium ? CGSize(width: 329, height: 155) : CGSize(width: 704, height: 344)
     }
 }
 
-/// The widget gallery. Reads the same merged snapshot file as the desktop
-/// widgets, so previews show exactly what the system will render. Designs are
-/// grouped by WidgetKit family: the desktop-scale extra-large cards first,
-/// then the medium minis.
-struct WidgetStudioView: View {
+struct WidgetPreviewPage: View {
     @Environment(\.locale) private var locale
-    @State private var selectedStyle: AggregateStyle = .heroNoValue
-    @State private var featuredGameID = ""
-    @State private var liveSnapshot = WidgetSnapshotStore.load()?.gameSnapshot ?? .empty
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Binding var style: AggregateStyle
+    let navigate: (AggregateStyle) -> Void
+    let openLink: (URL) -> Void
+    @State private var large: AggregateStyle = .heroNoValue
+    @State private var medium: AggregateStyle = .mini
+    @State private var selectedID: String?
+    @State private var paused = false
+    @State private var instructions = false
+    @State private var background = 0
+    @State private var sources = WidgetSnapshots(steam: nil, nintendo: nil, playStation: nil)
+    @State private var rendered: [AggregateStyle: WidgetResolvedContent] = [:]
+    @State private var optionsByStyle: [AggregateStyle: WidgetDisplayOptions] = [:]
+    @State private var configuring = false
+    @State private var previewDate = Date.now
+    @State private var panel: NSPanel?
 
-    private var snapshot: GameSnapshot { liveSnapshot }
-
-    private var featuredGame: FeaturedGame {
-        snapshot.heroCandidates.first { $0.id == featuredGameID } ?? snapshot.heroCandidates[0]
+    private var choices: [AggregateStyle] { AggregateStyle.allCases.filter { $0.isMedium == style.isMedium } }
+    private func options(for target: AggregateStyle) -> WidgetDisplayOptions {
+        optionsByStyle[target] ?? WidgetDisplayOptions(singlePlatform: target.platform)
     }
+
+    private var settings: Binding<WidgetDisplayOptions> {
+        Binding(get: { options(for: style) }, set: { value in
+            // 已有对应模板时直接切到该模板，避免 A4 和 A5 同时变成同一游戏墙。
+            let target = value.singlePlatform.flatMap { platform in
+                choices.first { $0.platform == platform }
+            } ?? style
+            optionsByStyle[target] = value
+            rendered[target] = value.resolve(sources, at: previewDate)
+            if target != style { style = target }
+            selectedID = nil
+            paused = false
+            panel?.close()
+        })
+    }
+
+    // 读取和汇总整库只在数据、样式或筛选变化时执行，避免轮换或鼠标事件重复排序。
+    private func reloadPreviews() {
+        sources = SyncCoordinator.shared.previewSources
+        previewDate = .now
+        selectedID = nil
+        rendered = Dictionary(uniqueKeysWithValues: choices.map { option in
+            (option, options(for: option).resolve(sources, at: previewDate))
+        })
+    }
+
+    private func preview(for option: AggregateStyle) -> WidgetResolvedContent {
+        rendered[option] ?? options(for: option).resolve(snapshot: .empty, at: previewDate)
+    }
+
+    private var resolved: WidgetResolvedContent { preview(for: style) }
+
+    private var candidates: [FeaturedGame] {
+        let result = resolved
+        return result.recentGames.isEmpty ? result.snapshot.heroCandidates(at: previewDate) : result.recentGames
+    }
+
+    private var game: FeaturedGame {
+        candidates.first { $0.identity == selectedID } ?? resolved.featuredGame
+    }
+
+    private var content: WidgetResolvedContent {
+        let base = resolved
+        guard let selectedID, let manual = candidates.first(where: { $0.identity == selectedID }) else { return base }
+        return WidgetResolvedContent(snapshot: base.snapshot, recentGames: base.recentGames,
+                                     featuredGame: manual, options: base.options)
+    }
+
+    private var rotates: Bool {
+        style == .heroNoValue && options(for: style).rotatesBackground && candidates.count > 1
+    }
+    private var playing: Bool { rotates && !paused && !reduceMotion }
 
     var body: some View {
         let _ = locale
-        VStack(alignment: .leading, spacing: 14) {
-            styleSelector
-            preview
-        }
-        .onReceive(NotificationCenter.default.publisher(for: SteamWidgetStore.didChange)) { _ in
-            liveSnapshot = WidgetSnapshotStore.load()?.gameSnapshot ?? .empty
-        }
-        .task(id: selectedStyle == .heroNoValue) {
-            guard selectedStyle == .heroNoValue else { return }
-            while !Task.isCancelled {
-                try? await Task.sleep(for: .seconds(8))
-                guard !Task.isCancelled else { break }
-                let alternatives = snapshot.heroCandidates.filter { $0.id != featuredGameID }
-                guard let next = alternatives.randomElement() else { continue }
-                withAnimation(.easeInOut(duration: 1.3)) {
-                    featuredGameID = next.id
-                }
-            }
-        }
-    }
-
-    // MARK: Style selection, grouped by widget family
-
-    private var styleSelector: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            ForEach(WidgetFamilyGroup.allCases) { group in
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
-                        Text(group.title)
-                            .font(.system(size: 12, weight: .semibold))
-                            .foregroundStyle(.secondary)
-                        Rectangle().fill(.quaternary).frame(height: 1)
-                        Text(L10n.format("%1$d 个方案", group.styles.count))
-                            .font(.system(size: 10))
-                            .foregroundStyle(.tertiary)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 17) {
+                HStack {
+                    Picker(L10n.tr("组件尺寸"), selection: Binding(
+                        get: { style.isMedium },
+                        set: { style = $0 ? medium : large }
+                    )) {
+                        Text(L10n.tr("超大号")).tag(false)
+                        Text(L10n.tr("中号")).tag(true)
                     }
-                    HStack(spacing: 8) {
-                        ForEach(group.styles) { style in
-                            styleCard(style)
+                    .labelsHidden().pickerStyle(.segmented).frame(width: 184)
+                    Spacer()
+                    Button { configuring.toggle() } label: {
+                        Label(L10n.tr("配置预览"), systemImage: "slider.horizontal.3")
+                    }
+                    .popover(isPresented: $configuring) {
+                        WidgetPreviewSettings(style: style, options: settings)
+                    }
+                    Button { instructions.toggle() } label: {
+                        Label(L10n.tr("如何添加"), systemImage: "questionmark.circle")
+                    }
+                    .popover(isPresented: $instructions) { guide }
+                    Button { configuring = false; showPanel() } label: {
+                        Label(L10n.tr("桌面试摆"), systemImage: "macwindow.on.rectangle")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .help(L10n.tr("保持窗口打开即可拖动试摆，移入指针可关闭。"))
+                }
+                stage
+                HStack(spacing: 10) {
+                    Text("\(style.letter)  \(previewTitle(style))").font(.title3.bold())
+                    if rotates {
+                        ForEach(candidates.prefix(5), id: \.identity) { item in
+                            Button {
+                                paused = true
+                                select(item)
+                            } label: {
+                                GameArtwork(name: item.artworkName, role: .portrait, maxPixelSize: 88)
+                                    .scaledToFill().frame(width: 24, height: 29)
+                                    .clipShape(RoundedRectangle(cornerRadius: 5))
+                                    .overlay(RoundedRectangle(cornerRadius: 6).inset(by: -2)
+                                        .stroke(item.identity == game.identity ? Color.accentColor : .clear, lineWidth: 2))
+                            }
+                            .buttonStyle(.plain).help(item.title).accessibilityLabel(item.title)
+                            .accessibilityAddTraits(item.identity == game.identity ? .isSelected : [])
+                        }
+                        if !reduceMotion {
+                            Button { paused.toggle() } label: {
+                                Image(systemName: paused ? "play.fill" : "pause.fill").frame(width: 24, height: 24)
+                            }
+                            .buttonStyle(.plain).accessibilityLabel(L10n.tr(paused ? "继续轮换" : "暂停轮换"))
+                            .help(L10n.tr(paused ? "继续轮换" : "暂停轮换"))
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Picker(L10n.tr("预览背景"), selection: $background) {
+                        Text(L10n.tr("暮色")).tag(0)
+                        Text(L10n.tr("浅色")).tag(1)
+                        Text(L10n.tr("深色")).tag(2)
+                    }
+                    .labelsHidden().frame(width: 102)
+                }
+                if !resolved.snapshot.hasData {
+                    if case .selected = options(for: style).selection, style.platform == nil {
+                        Button(L10n.tr("选择展示平台")) { configuring = true }
+                    } else {
+                        Button { navigate(targetStyle) } label: {
+                            Label(L10n.tr("连接账号"), systemImage: "person.badge.plus")
                         }
                     }
                 }
+                Divider()
+                HStack(alignment: .top, spacing: 12) {
+                    ForEach(choices) { option in
+                        Button { style = option } label: {
+                            VStack(spacing: 8) {
+                                WidgetRendering(style: option, content: preview(for: option))
+                                    .aspectRatio(option.previewSize, contentMode: .fit)
+                                    .overlay(RoundedRectangle(cornerRadius: 6).inset(by: -3)
+                                        .stroke(option == style ? Color.accentColor : .clear, lineWidth: 2))
+                                Text("\(option.letter)  \(previewTitle(option))")
+                                    .font(.callout.weight(option == style ? .semibold : .regular))
+                                    .foregroundStyle(option == style ? .primary : .secondary)
+                                    .lineLimit(1).minimumScaleFactor(0.8)
+                            }
+                            .contentShape(Rectangle())
+                            .accessibilityElement(children: .ignore)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("\(option.letter) \(previewTitle(option))")
+                        .accessibilityAddTraits(option == style ? .isSelected : [])
+                    }
+                }
+                .padding(.horizontal, 3)
+            }
+            .frame(maxWidth: 980).frame(maxWidth: .infinity)
+            .padding(.horizontal, 26).padding(.vertical, 20)
+        }
+        .navigationTitle(L10n.tr("桌面组件"))
+        .onAppear { remember(style) }
+        .onChange(of: style) { _, next in remember(next) }
+        .onReceive(NotificationCenter.default.publisher(for: SteamWidgetStore.didChange)) { _ in
+            reloadPreviews()
+            panel?.close()
+        }
+        .task(id: playing) {
+            while playing && !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(8)) } catch { return }
+                let pool = candidates
+                guard pool.count > 1 else { continue }
+                let index = pool.firstIndex { $0.identity == game.identity } ?? 0
+                select(pool[(index + 1) % pool.count])
             }
         }
+        .onDisappear { panel?.close() }
     }
 
-    private func styleCard(_ style: AggregateStyle) -> some View {
-        Button {
-            selectedStyle = style
-        } label: {
-            HStack(spacing: 8) {
-                Text(style.letter)
-                    .font(.system(size: 11, weight: .bold, design: .rounded))
-                    .frame(width: 23, height: 23)
-                    .background(Color.primary.opacity(selectedStyle == style ? 0.16 : 0.06), in: RoundedRectangle(cornerRadius: 7))
-                Text(style.title)
-                    .font(.system(size: 12, weight: selectedStyle == style ? .semibold : .medium))
-                Spacer(minLength: 0)
+    private func previewTitle(_ option: AggregateStyle) -> String {
+        guard let chosen = options(for: option).singlePlatform, chosen != option.platform else { return option.title }
+        return choices.first { $0.platform == chosen }?.title ?? chosen.title
+    }
+
+    private var targetStyle: AggregateStyle {
+        guard let target = options(for: style).singlePlatform else { return style }
+        return SyncCoordinator.shared.directory[target]?.gallery ?? style
+    }
+
+    private var previewURL: URL {
+        if options(for: style).singlePlatform == nil,
+           case .selected = options(for: style).selection,
+           let url = WidgetDisplayOptions.platformsURL(resolved.snapshot.connectedPlatforms.map(\.platform)) {
+            return url
+        }
+        return targetStyle.widgetURL
+    }
+
+    private func remember(_ choice: AggregateStyle) {
+        selectedID = nil
+        paused = false
+        if rendered[choice] == nil { reloadPreviews() }
+        if choice.isMedium { medium = choice } else { large = choice }
+        panel?.close()
+    }
+
+    private func select(_ item: FeaturedGame) {
+        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.45)) { selectedID = item.identity }
+    }
+
+    private var stage: some View {
+        ZStack {
+            if background == 0 {
+                MeshGradient(width: 3, height: 3,
+                             points: [[0,0],[0.5,0],[1,0],[0,0.6],[0.5,0.35],[1,0.65],[0,1],[0.5,1],[1,1]],
+                             colors: [.indigo, .blue, .cyan, .purple, .pink.opacity(0.6), .orange.opacity(0.7),
+                                      WidgetPalette.ink, .indigo, .purple])
+            } else {
+                (background == 1 ? Color(white: 0.9) : Color(white: 0.13))
             }
-            .foregroundStyle(.primary.opacity(selectedStyle == style ? 1 : 0.65))
-            .padding(.horizontal, 12)
-            .padding(.vertical, 10)
-            .frame(maxWidth: .infinity)
-            .background(Color.primary.opacity(selectedStyle == style ? 0.10 : 0.045), in: RoundedRectangle(cornerRadius: 12))
-            .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(Color.primary.opacity(selectedStyle == style ? 0.22 : 0.08)))
+            WidgetRendering(style: style, content: content)
+                .aspectRatio(style.previewSize, contentMode: .fit)
+                .frame(maxWidth: style.previewSize.width, maxHeight: style.previewSize.height)
+                .shadow(color: .black.opacity(0.3), radius: 14, y: 9)
+                .padding(24)
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(selectedStyle == style ? .isSelected : [])
+        .aspectRatio(1.95, contentMode: .fit)
+        .frame(maxHeight: 420)
+        .frame(maxWidth: .infinity)
+        .clipShape(RoundedRectangle(cornerRadius: 20))
     }
 
-    // MARK: Live preview canvas
-
-    private var isMedium: Bool {
-        switch selectedStyle {
-        case .mini, .steamMini, .nintendoMini, .playStationMini: true
-        default: false
-        }
-    }
-
-    private var preview: some View {
-        let previewSize = CGSize(width: isMedium ? 329 : 704, height: isMedium ? 155 : 344)
-        return VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text(L10n.tr("桌面预览"))
-                    .font(.system(size: 11, weight: .semibold))
-                Spacer()
-                Text(isMedium ? "329 × 155 pt · 中号" : "704 × 344 pt · 超大号")
-                    .font(.system(size: 10, design: .monospaced))
+    private var guide: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text(L10n.tr("添加到桌面")).font(.title2.bold())
+            Text("1.  " + L10n.tr("右键点按桌面空白处，选择“编辑小组件”。"))
+            Text("2.  " + L10n.tr("搜索 Hourcade。"))
+            Text("3.  " + L10n.format("找到“%@”，拖到桌面。", "\(style.letter) \(style.title)"))
+            Text(L10n.tr("如需更改平台或显示选项，请添加“自定义超大号组件”或“自定义中号组件”，再右键选择“编辑小组件”。"))
+                .foregroundStyle(.secondary)
+            if DemoLibrary.enabled {
+                Text(L10n.tr("演示版只支持试摆。系统小组件由正式版提供，使用你的真实账号。"))
                     .foregroundStyle(.secondary)
             }
-
-            Group {
-                AggregateCard(style: selectedStyle, snapshot: snapshot, featuredGame: featuredGame,
-                              rendersHeroBackdropInContent: selectedStyle != .heroNoValue)
-                    .frame(width: previewSize.width, height: previewSize.height)
-                    .background {
-                        if selectedStyle == .heroNoValue {
-                            HeroArtworkBackdrop(featuredGame: featuredGame, size: previewSize)
-                        }
-                    }
-            }
-            .clipShape(RoundedRectangle(cornerRadius: isMedium ? 18 : 24))
-            .overlay(RoundedRectangle(cornerRadius: isMedium ? 18 : 24).strokeBorder(Color.primary.opacity(0.15)))
-            .shadow(color: .black.opacity(0.30), radius: 16, y: 10)
-            .frame(maxWidth: .infinity)
-            .frame(height: isMedium ? 220 : 376)
-        }
+        }.padding(22).frame(width: 330)
     }
 
+    /// 试摆使用独立的临时窗口，不写桌面布局，也不修改 WidgetKit 配置。
+    private func showPanel() {
+        panel?.close()
+        let size = style.previewSize
+        let window = NSPanel(contentRect: CGRect(origin: .zero, size: size),
+                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.isOpaque = false
+        window.backgroundColor = .clear
+        window.isMovableByWindowBackground = true
+        window.level = .floating
+        window.hidesOnDeactivate = false
+        window.hasShadow = true
+        window.contentView = NSHostingView(rootView: FloatingPreview(style: style, content: content, target: previewURL,
+            dismiss: { [weak window] in window?.close() },
+            open: { [weak window] destination in
+                window?.close()
+                openLink(destination)
+            }))
+        if let screen = NSApp.keyWindow?.screen ?? NSScreen.main {
+            let bounds = screen.visibleFrame.insetBy(dx: 20, dy: 20)
+            window.setFrameTopLeftPoint(.init(x: bounds.maxX - size.width, y: bounds.maxY))
+        }
+        window.orderFrontRegardless()
+        panel = window
+    }
 }
 
-/// The studio lists widgets grouped by WidgetKit family: the desktop-scale
-/// extra-large cards first, then the medium minis (all-platform + per-platform).
-private enum WidgetFamilyGroup: CaseIterable, Identifiable {
-    case extraLarge
-    case medium
+private struct WidgetRendering: View {
+    let style: AggregateStyle
+    let content: WidgetResolvedContent
 
-    var id: Self { self }
-
-    var title: String {
-        switch self {
-        case .extraLarge: L10n.tr("超大号")
-        case .medium: L10n.tr("中号")
+    var body: some View {
+        GeometryReader { proxy in
+            let size = style.previewSize
+            let scale = min(proxy.size.width / size.width, proxy.size.height / size.height)
+            AggregateCard(style: style, content: content)
+                .frame(width: size.width, height: size.height)
+                .background(WidgetPalette.ink)
+                .clipShape(RoundedRectangle(cornerRadius: style.isMedium ? 18 : 24))
+                .scaleEffect(scale, anchor: .topLeading)
+                .frame(width: size.width * scale, height: size.height * scale, alignment: .topLeading)
         }
     }
+}
 
-    var styles: [AggregateStyle] {
-        switch self {
-        case .extraLarge: [.heroNoValue, .atlas, .platforms, .gallery, .galleryNintendo, .galleryPlayStation]
-        case .medium: [.mini, .steamMini, .nintendoMini, .playStationMini]
+private struct FloatingPreview: View {
+    let style: AggregateStyle
+    let content: WidgetResolvedContent
+    let target: URL
+    let dismiss: () -> Void
+    let open: (URL) -> Void
+    @State private var hovering = false
+
+    var body: some View {
+        WidgetRendering(style: style, content: content)
+            .frame(width: style.previewSize.width, height: style.previewSize.height)
+            .contentShape(Rectangle())
+            .environment(\.widgetLinksEnabled, true)
+            .environment(\.openURL, OpenURLAction { url in
+                guard url.scheme == "hourcade" else { return .discarded }
+                open(url)
+                return .handled
+            })
+            .gesture(WindowDragGesture())
+            .overlay(alignment: .topTrailing) {
+                if hovering {
+                    HStack {
+                        Button { open(target) } label: { Image(systemName: "arrow.up.forward.app") }
+                            .help(L10n.tr("打开主界面"))
+                        Button(action: dismiss) { Image(systemName: "xmark.circle.fill") }
+                            .help(L10n.tr("关闭试摆"))
+                    }
+                    .buttonStyle(.plain).font(.title2).padding(8).background(.regularMaterial, in: Capsule()).padding(8)
+                }
+            }
+            .onHover { hovering = $0 }
+            .accessibilityAction(named: L10n.tr("关闭试摆"), dismiss)
+    }
+}
+
+/// 预览草稿按样式保存在当前窗口中。桌面实例由系统单独保存。
+private struct WidgetPreviewSettings: View {
+    let style: AggregateStyle
+    @Binding var options: WidgetDisplayOptions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text(L10n.tr("配置预览")).font(.headline)
+                Spacer()
+                Button(L10n.tr("恢复默认")) {
+                    options = WidgetDisplayOptions(singlePlatform: style.platform)
+                }
+                .buttonStyle(.link)
+            }
+            if let original = style.platform {
+                Picker(L10n.tr("展示平台"), selection: Binding(
+                    get: { options.singlePlatform ?? original },
+                    set: { options.singlePlatform = $0 }
+                )) {
+                    ForEach(GamePlatform.allCases) { platform in
+                        Text(platform.title).tag(platform)
+                    }
+                }
+            } else {
+                Picker(L10n.tr("展示平台"), selection: Binding(
+                    get: { options.selection == .all },
+                    set: { options.selection = $0 ? .all : .selected(Set(GamePlatform.allCases)) }
+                )) {
+                    Text(L10n.tr("全部已连接")).tag(true)
+                    Text(L10n.tr("自定义")).tag(false)
+                }.pickerStyle(.segmented)
+                if case let .selected(ids) = options.selection {
+                    ForEach(GamePlatform.allCases) { platform in
+                        Toggle(isOn: Binding(get: { ids.contains(platform) }, set: { enabled in
+                            var selected = ids
+                            if enabled { selected.insert(platform) } else { selected.remove(platform) }
+                            options.selection = .selected(selected)
+                        })) {
+                            HStack(spacing: 8) {
+                                AccountPlatformMark(platform: platform, size: 20)
+                                Text(platform.title)
+                            }
+                        }
+                    }
+                }
+            }
+            if style == .heroNoValue {
+                Divider()
+                Picker(L10n.tr("近期游戏数量"), selection: $options.recentCount) {
+                    ForEach(WidgetRecentCount.allCases) { count in
+                        switch count {
+                        case .automatic: Text(L10n.tr("自动")).tag(count)
+                        case .hidden: Text(L10n.tr("隐藏")).tag(count)
+                        default: Text(String(count.rawValue)).tag(count)
+                        }
+                    }
+                }
+                Toggle(L10n.tr("显示近 14 天统计"), isOn: $options.showsFortnightStats)
+                Toggle(L10n.tr("轮换背景"), isOn: $options.rotatesBackground)
+            }
+            Text(L10n.tr("预览不会改动桌面。右键点按自定义组件即可编辑。"))
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
+        .padding(18).frame(width: 320)
     }
 }
