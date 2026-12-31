@@ -3265,23 +3265,6 @@
         }
       }
     },
-    "暮色": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Twilight"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暮色"
-          }
-        }
-      }
-    },
     "桌面试摆": {
       "extractionState": "manual",
       "localizations": {
@@ -3363,23 +3346,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "继续轮换"
-          }
-        }
-      }
-    },
-    "预览背景": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Preview background"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "预览背景"
           }
         }
       }
@@ -3673,23 +3639,6 @@
         }
       }
     },
-    "如需更改平台或显示选项，请添加“自定义超大号组件”或“自定义中号组件”，再右键选择“编辑小组件”。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "To change platforms or display options, add a custom widget, then right-click it and choose “Edit Widget”."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "如需更改平台或显示选项，请添加“自定义超大号组件”或“自定义中号组件”，再右键选择“编辑小组件”。"
-          }
-        }
-      }
-    },
     "恢复默认": {
       "extractionState": "manual",
       "localizations": {
@@ -3843,23 +3792,6 @@
         }
       }
     },
-    "预览不会改动桌面。右键点按自定义组件即可编辑。": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Preview changes stay here. Right-click a custom widget on the desktop to edit it."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "预览不会改动桌面。右键点按自定义组件即可编辑。"
-          }
-        }
-      }
-    },
     "继续": {
       "extractionState": "manual",
       "localizations": {
@@ -3924,6 +3856,210 @@
           "stringUnit": {
             "state": "translated",
             "value": "近 14 天已知 %@"
+          }
+        }
+      }
+    },
+    "组件设置": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Widget Settings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "组件设置"
+          }
+        }
+      }
+    },
+    "未选择平台": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No platforms selected"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未选择平台"
+          }
+        }
+      }
+    },
+    "尚未保存": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unsaved"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "尚未保存"
+          }
+        }
+      }
+    },
+    "撤销": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Revert"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "撤销"
+          }
+        }
+      }
+    },
+    "保存到 %@": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save to %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存到 %@"
+          }
+        }
+      }
+    },
+    "已保存到 %@，等待桌面刷新": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saved to %@. Desktop refresh pending."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已保存到 %@，等待桌面刷新"
+          }
+        }
+      }
+    },
+    "保存失败，请重试": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn’t save. Try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存失败，请重试"
+          }
+        }
+      }
+    },
+    "已有经典 %@？点“组件设置”后保存，无需重新添加。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Already have a classic %@? Save in Widget Settings without adding it again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已有经典 %@？点“组件设置”后保存，无需重新添加。"
+          }
+        }
+      }
+    },
+    "同款组件想显示不同平台？": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Want different platforms on each widget?"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "同款组件想显示不同平台？"
+          }
+        }
+      }
+    },
+    "添加“%@”，再右键点它，选择带组件名称的编辑项。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Add “%@”, then right-click it and choose Edit followed by its name."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "添加“%@”，再右键点它，选择带组件名称的编辑项。"
+          }
+        }
+      }
+    },
+    "“编辑小组件…”只打开系统组件库。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“Edit Widgets…” opens the widget gallery."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "“编辑小组件…”只打开系统组件库。"
+          }
+        }
+      }
+    },
+    "保存后更新所有经典 %@，不影响自定义组件。": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Saves to all classic %@ widgets. Custom widgets stay independent."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存后更新所有经典 %@，不影响自定义组件。"
           }
         }
       }

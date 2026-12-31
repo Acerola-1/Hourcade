@@ -1500,6 +1500,23 @@
           }
         }
       }
+    },
+    "Choose platforms in Hourcade → Widgets.": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Choose platforms in Hourcade → Widgets."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Hourcade → 桌面组件中选择平台。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -2,239 +2,20 @@ import SwiftUI
 import WidgetKit
 import AppIntents
 
-/// 系统编辑界面的平台选择按稳定 ID 保存，失联时不删除选择。
-struct WidgetPlatformEntity: AppEntity {
-    static let typeDisplayRepresentation = TypeDisplayRepresentation(name: LocalizedStringResource("Platform", table: "Widgets"))
-    static let defaultQuery = WidgetPlatformQuery()
-
-    let id: String
-    var displayRepresentation: DisplayRepresentation {
-        DisplayRepresentation(title: "\(GamePlatform(rawValue: id)?.title ?? id)")
-    }
-}
-
-struct WidgetPlatformQuery: EntityQuery {
-    func entities(for identifiers: [String]) async throws -> [WidgetPlatformEntity] {
-        identifiers.map { WidgetPlatformEntity(id: $0) }
-    }
-
-    func suggestedEntities() async throws -> [WidgetPlatformEntity] {
-        GamePlatform.allCases.map { WidgetPlatformEntity(id: $0.rawValue) }
-    }
-}
-
-enum WidgetSelectionMode: String, AppEnum {
-    case all, selected
-    static let typeDisplayRepresentation = TypeDisplayRepresentation(name: LocalizedStringResource("Platforms", table: "Widgets"))
-    static let caseDisplayRepresentations: [Self: DisplayRepresentation] = [
-        .all: DisplayRepresentation(title: LocalizedStringResource("All connected", table: "Widgets")),
-        .selected: DisplayRepresentation(title: LocalizedStringResource("Selected platforms", table: "Widgets"))
-    ]
-}
-
-enum WidgetLargeTemplate: String, AppEnum {
-    case hero, data, platforms, wall
-    static let typeDisplayRepresentation = TypeDisplayRepresentation(name: LocalizedStringResource("Template", table: "Widgets"))
-    static let caseDisplayRepresentations: [Self: DisplayRepresentation] = [
-        .hero: DisplayRepresentation(title: LocalizedStringResource("A1 Overview", table: "Widgets")),
-        .data: DisplayRepresentation(title: LocalizedStringResource("A2 Data overview", table: "Widgets")),
-        .platforms: DisplayRepresentation(title: LocalizedStringResource("A3 Platforms", table: "Widgets")),
-        .wall: DisplayRepresentation(title: LocalizedStringResource("Game wall", table: "Widgets"))
-    ]
-    var style: AggregateStyle {
-        switch self {
-        case .hero: .heroNoValue
-        case .data: .atlas
-        case .platforms: .platforms
-        case .wall: .gallery
-        }
-    }
-}
-
-enum WidgetMediumTemplate: String, AppEnum {
-    case overview, ranking
-    static let typeDisplayRepresentation = TypeDisplayRepresentation(name: LocalizedStringResource("Template", table: "Widgets"))
-    static let caseDisplayRepresentations: [Self: DisplayRepresentation] = [
-        .overview: DisplayRepresentation(title: LocalizedStringResource("M1 Overview", table: "Widgets")),
-        .ranking: DisplayRepresentation(title: LocalizedStringResource("Platform ranking", table: "Widgets"))
-    ]
-    var style: AggregateStyle { self == .overview ? .mini : .steamMini }
-}
-
-enum WidgetIntentRecentCount: String, AppEnum {
-    case automatic, hidden, one, two, three, four, five
-    static let typeDisplayRepresentation = TypeDisplayRepresentation(name: LocalizedStringResource("Recent games", table: "Widgets"))
-    static let caseDisplayRepresentations: [Self: DisplayRepresentation] = [
-        .automatic: DisplayRepresentation(title: LocalizedStringResource("Automatic", table: "Widgets")),
-        .hidden: DisplayRepresentation(title: LocalizedStringResource("Hidden", table: "Widgets")), .one: "1", .two: "2",
-        .three: "3", .four: "4", .five: "5"
-    ]
-    var value: WidgetRecentCount {
-        switch self {
-        case .automatic: .automatic
-        case .hidden: .hidden
-        case .one: .one
-        case .two: .two
-        case .three: .three
-        case .four: .four
-        case .five: .five
-        }
-    }
-}
-
-private func selectedPlatforms(_ mode: WidgetSelectionMode, _ entities: [WidgetPlatformEntity]?) -> WidgetPlatformSelection {
-    switch mode {
-    case .all: .all
-    case .selected: .selected(Set((entities ?? []).compactMap { GamePlatform(rawValue: $0.id) }))
-    }
-}
-
-protocol HourcadeWidgetIntent: WidgetConfigurationIntent {
-    static var defaultStyle: AggregateStyle { get }
-    var style: AggregateStyle { get }
-    var options: WidgetDisplayOptions { get }
-}
-
-struct LargeWidgetIntent: HourcadeWidgetIntent {
-    static let defaultStyle: AggregateStyle = .heroNoValue
-    static let title: LocalizedStringResource = LocalizedStringResource("Custom large widget", table: "Widgets")
-    @Parameter(title: LocalizedStringResource("Template", table: "Widgets"), default: .hero) var template: WidgetLargeTemplate
-    @Parameter(title: LocalizedStringResource("Platform selection", table: "Widgets"), default: .all) var selection: WidgetSelectionMode
-    @Parameter(title: LocalizedStringResource("Selected platforms", table: "Widgets")) var platforms: [WidgetPlatformEntity]?
-    @Parameter(title: LocalizedStringResource("Platform for game wall", table: "Widgets")) var singlePlatform: WidgetPlatformEntity?
-    @Parameter(title: LocalizedStringResource("Recent games", table: "Widgets"), default: .automatic) var recentCount: WidgetIntentRecentCount
-    @Parameter(title: LocalizedStringResource("Show 14-day statistics", table: "Widgets"), default: true) var showsFortnightStats: Bool
-    @Parameter(title: LocalizedStringResource("Rotate background", table: "Widgets"), default: true) var rotatesBackground: Bool
-
-    static var parameterSummary: some ParameterSummary {
-        When(\.$template, .equalTo, .wall) {
-            Summary { \.$template; \.$singlePlatform }
-        } otherwise: {
-            When(\.$template, .equalTo, .hero) {
-                When(\.$selection, .equalTo, .selected) {
-                    Summary { \.$template; \.$selection; \.$platforms; \.$recentCount; \.$showsFortnightStats; \.$rotatesBackground }
-                } otherwise: {
-                    Summary { \.$template; \.$selection; \.$recentCount; \.$showsFortnightStats; \.$rotatesBackground }
-                }
-            } otherwise: {
-                When(\.$selection, .equalTo, .selected) {
-                    Summary { \.$template; \.$selection; \.$platforms }
-                } otherwise: {
-                    Summary { \.$template; \.$selection }
-                }
-            }
-        }
-    }
-
-    var style: AggregateStyle { template.style }
-    var options: WidgetDisplayOptions {
-        var options = WidgetDisplayOptions(selection: selectedPlatforms(selection, platforms),
-                                           recentCount: recentCount.value, showsFortnightStats: showsFortnightStats,
-                                           rotatesBackground: rotatesBackground)
-        if template == .wall {
-            if let singlePlatform {
-                options.singlePlatform = GamePlatform(rawValue: singlePlatform.id)
-                if options.singlePlatform == nil { options.selection = .selected([]) }
-            } else {
-                options.singlePlatform = .steam
-            }
-        }
-        return options
-    }
-}
-
-struct MediumWidgetIntent: HourcadeWidgetIntent {
-    static let defaultStyle: AggregateStyle = .mini
-    static let title: LocalizedStringResource = LocalizedStringResource("Custom medium widget", table: "Widgets")
-    @Parameter(title: LocalizedStringResource("Template", table: "Widgets"), default: .overview) var template: WidgetMediumTemplate
-    @Parameter(title: LocalizedStringResource("Platform selection", table: "Widgets"), default: .all) var selection: WidgetSelectionMode
-    @Parameter(title: LocalizedStringResource("Selected platforms", table: "Widgets")) var platforms: [WidgetPlatformEntity]?
-    @Parameter(title: LocalizedStringResource("Platform for ranking", table: "Widgets")) var singlePlatform: WidgetPlatformEntity?
-
-    static var parameterSummary: some ParameterSummary {
-        When(\.$template, .equalTo, .ranking) {
-            Summary { \.$template; \.$singlePlatform }
-        } otherwise: {
-            When(\.$selection, .equalTo, .selected) {
-                Summary { \.$template; \.$selection; \.$platforms }
-            } otherwise: {
-                Summary { \.$template; \.$selection }
-            }
-        }
-    }
-
-    var style: AggregateStyle { template.style }
-    var options: WidgetDisplayOptions {
-        var options = WidgetDisplayOptions(selection: selectedPlatforms(selection, platforms))
-        if template == .ranking {
-            if let singlePlatform {
-                options.singlePlatform = GamePlatform(rawValue: singlePlatform.id)
-                if options.singlePlatform == nil { options.selection = .selected([]) }
-            } else {
-                options.singlePlatform = .steam
-            }
-        }
-        return options
-    }
-}
-
-struct AggregateEntry: TimelineEntry {
-    let date: Date
-    let snapshot: GameSnapshot
-    let featuredGame: FeaturedGame
-}
-
+/// 经典款按样式读取宿主明确保存的设置，自定义款只读取各自的 Intent。
 struct AggregateProvider: TimelineProvider {
     let style: AggregateStyle
 
-    private var snapshot: GameSnapshot {
-        WidgetSnapshotStore.load()?.gameSnapshot ?? .empty
+    func placeholder(in context: Context) -> CardEntry {
+        CardEntry.placeholder(style: style)
     }
 
-    func placeholder(in context: Context) -> AggregateEntry {
-        AggregateEntry(date: .now, snapshot: .empty, featuredGame: .empty)
+    func getSnapshot(in context: Context, completion: @escaping (CardEntry) -> Void) {
+        completion(CardEntry.load(style: style, options: .saved(for: style, in: L10n.defaults)))
     }
 
-    func getSnapshot(in context: Context, completion: @escaping (AggregateEntry) -> Void) {
-        let data = snapshot
-        let now = Date.now
-        let candidates = data.heroCandidates
-        let slot = Int(now.timeIntervalSince1970 / Self.entryStep)
-        completion(AggregateEntry(date: now, snapshot: data,
-                                  featuredGame: candidates[slot % candidates.count]))
-    }
-
-    /// How long one timeline covers before WidgetKit asks for the next batch.
-    private static let batchInterval: TimeInterval = 30 * 60
-    /// Apple's recommended minimum spacing between timeline entries is about
-    /// five minutes; the system still decides when they appear on the desktop.
-    private static let entryStep: TimeInterval = 5 * 60
-
-    func getTimeline(in context: Context, completion: @escaping (Timeline<AggregateEntry>) -> Void) {
-        let data = snapshot
-        let start = Date.now
-        let candidates = data.heroCandidates
-
-        // Only A1 renders the hero game. A pool of one has nothing to rotate.
-        guard style == .heroNoValue, candidates.count > 1 else {
-            let entry = AggregateEntry(date: start, snapshot: data, featuredGame: candidates[0])
-            completion(Timeline(entries: [entry], policy: .after(start.addingTimeInterval(Self.batchInterval))))
-            return
-        }
-
-        // Use absolute five-minute slots. An app-triggered reload during a
-        // batch keeps the currently scheduled game instead of treating a
-        // future entry as if it had already appeared on screen.
-        let firstSlot = Int(start.timeIntervalSince1970 / Self.entryStep)
-        let nextBoundary = Date(timeIntervalSince1970: Double(firstSlot + 1) * Self.entryStep)
-        let entryCount = Int(Self.batchInterval / Self.entryStep)
-        let entries = (0..<entryCount).map { index in
-            AggregateEntry(date: index == 0 ? start : nextBoundary.addingTimeInterval(Self.entryStep * Double(index - 1)),
-                           snapshot: data,
-                           featuredGame: candidates[(firstSlot + index) % candidates.count])
-        }
-        let reloadAt = nextBoundary.addingTimeInterval(Self.entryStep * Double(entryCount - 1))
-        completion(Timeline(entries: entries, policy: .after(reloadAt)))
+    func getTimeline(in context: Context, completion: @escaping (Timeline<CardEntry>) -> Void) {
+        completion(CardEntry.load(style: style, options: .saved(for: style, in: L10n.defaults)).timeline())
     }
 }
 
@@ -254,89 +35,86 @@ struct AggregateWidget: Widget {
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: style.liveWidgetKind, provider: AggregateProvider(style: style)) { entry in
-            AggregateCard(style: style, snapshot: entry.snapshot, featuredGame: entry.featuredGame,
-                          rendersHeroBackdropInContent: style != .heroNoValue)
-                .environment(\.widgetLinksEnabled, true)
-                .widgetURL(style.widgetURL)
-                .containerBackground(for: .widget) {
-                    if style == .heroNoValue {
-                        GeometryReader { geometry in
-                            HeroArtworkBackdrop(featuredGame: entry.featuredGame, size: geometry.size)
-                        }
-                    } else {
-                        LinearGradient(colors: [WidgetPalette.ink, WidgetPalette.ink],
-                                       startPoint: .topLeading, endPoint: .bottomTrailing)
-                    }
-                }
+            WidgetCard(entry: entry, classic: true)
         }
         .configurationDisplayName(Text(verbatim: "\(style.letter) \(style.title)"))
-        .description(Text(verbatim: L10n.widget("Your gaming life, at a glance.")))
+        .description(Text(verbatim: L10n.widget(style.platform == nil
+            ? "Choose platforms in Hourcade → Widgets." : "Your gaming life, at a glance.")))
         .supportedFamilies(supportedFamilies)
         .contentMarginsDisabled()
     }
 }
 
-struct ConfigurableEntry: TimelineEntry {
+struct CardEntry: TimelineEntry {
     let date: Date
     let style: AggregateStyle
     let content: WidgetResolvedContent
-}
 
-struct ConfigurableProvider<Intent: HourcadeWidgetIntent>: AppIntentTimelineProvider {
-    private static var batchInterval: TimeInterval { 30 * 60 }
-
-    func placeholder(in context: Context) -> ConfigurableEntry {
+    static func placeholder(style: AggregateStyle) -> Self {
         let now = Date.now
-        return ConfigurableEntry(date: now, style: Intent.defaultStyle,
-                                 content: WidgetDisplayOptions().resolve(snapshot: .empty, at: now))
+        return Self(date: now, style: style, content: WidgetDisplayOptions().resolve(snapshot: .empty, at: now))
     }
 
-    func snapshot(for configuration: Intent, in context: Context) async -> ConfigurableEntry {
+    static func load(style: AggregateStyle, options: WidgetDisplayOptions) -> Self {
         let now = Date.now
-        return entry(configuration, at: now)
+        let content = WidgetSnapshotStore.load().map { options.resolve($0, at: now) }
+            ?? options.resolve(snapshot: .empty, at: now)
+        return Self(date: now, style: style, content: content)
     }
 
-    func timeline(for configuration: Intent, in context: Context) async -> Timeline<ConfigurableEntry> {
-        let now = Date.now
-        let initial = entry(configuration, at: now)
-        let options = configuration.options
-        guard configuration.style == .heroNoValue, options.rotatesBackground else {
-            return Timeline(entries: [initial], policy: .after(now.addingTimeInterval(Self.batchInterval)))
+    func timeline() -> Timeline<Self> {
+        let batchInterval: TimeInterval = 30 * 60
+        let options = content.options
+        guard style == .heroNoValue, options.rotatesBackground else {
+            return Timeline(entries: [self], policy: .after(date.addingTimeInterval(batchInterval)))
         }
-
         let step = WidgetDisplayOptions.rotationInterval
-        let slot = floor(now.timeIntervalSince1970 / step)
+        let slot = floor(date.timeIntervalSince1970 / step)
         let nextBoundary = Date(timeIntervalSince1970: (slot + 1) * step)
-        let entryCount = Int(Self.batchInterval / step)
-        let entries = (0..<entryCount).map { index in
-            let date = index == 0 ? now : nextBoundary.addingTimeInterval(step * Double(index - 1))
-            let content = options.resolve(snapshot: initial.content.snapshot, at: date)
-            return ConfigurableEntry(date: date, style: configuration.style, content: content)
+        let entryCount = Int(batchInterval / step)
+        var entries = [self]
+        for index in 1..<entryCount {
+            let next = nextBoundary.addingTimeInterval(step * Double(index - 1))
+            entries.append(Self(date: next, style: style, content: options.resolve(snapshot: content.snapshot, at: next)))
         }
-        let reloadAt = nextBoundary.addingTimeInterval(step * Double(entryCount - 1))
-        return Timeline(entries: entries, policy: .after(reloadAt))
-    }
-
-    private func entry(_ configuration: Intent, at date: Date) -> ConfigurableEntry {
-        let options = configuration.options
-        let content = WidgetSnapshotStore.load().map { options.resolve($0, at: date) }
-            ?? options.resolve(snapshot: .empty, at: date)
-        return ConfigurableEntry(date: date, style: configuration.style, content: content)
+        return Timeline(entries: entries, policy: .after(nextBoundary.addingTimeInterval(step * Double(entryCount - 1))))
     }
 }
 
-private struct ConfigurableCard: View {
-    let entry: ConfigurableEntry
+struct ConfigurableProvider<Intent: WidgetConfigurationIntent & HourcadeWidgetIntent>: AppIntentTimelineProvider {
+    func placeholder(in context: Context) -> CardEntry {
+        CardEntry.placeholder(style: Intent.defaultStyle)
+    }
+
+    func snapshot(for configuration: Intent, in context: Context) async -> CardEntry {
+        CardEntry.load(style: configuration.style, options: configuration.options)
+    }
+
+    func timeline(for configuration: Intent, in context: Context) async -> Timeline<CardEntry> {
+        CardEntry.load(style: configuration.style, options: configuration.options).timeline()
+    }
+}
+
+private struct WidgetCard: View {
+    let entry: CardEntry
+
+    var classic = false
+
+    private var destination: URL? {
+        let options = entry.content.options
+        if classic && options.selection == .all { return entry.style.widgetURL }
+        let platforms = entry.content.snapshot.connectedPlatforms.map(\.platform)
+        if let platform = options.singlePlatform {
+            return platforms.contains(platform) ? WidgetDisplayOptions.platformURL(platform) : nil
+        }
+        return WidgetDisplayOptions.platformsURL(platforms)
+    }
 
     var body: some View {
         AggregateCard(style: entry.style, content: entry.content,
                       rendersHeroBackdropInContent: entry.style != .heroNoValue)
             .environment(\.widgetLinksEnabled, true)
-            .widgetURL(entry.content.options.singlePlatform.flatMap { platform in
-                entry.content.snapshot.connectedPlatforms.contains(where: { $0.platform == platform })
-                    ? WidgetDisplayOptions.platformURL(platform) : nil
-            } ?? (entry.content.options.singlePlatform == nil
-                  ? WidgetDisplayOptions.platformsURL(entry.content.snapshot.connectedPlatforms.map(\.platform)) : nil))
+            .widgetURL(destination)
             .containerBackground(for: .widget) {
                 if entry.style == .heroNoValue {
                     GeometryReader { geometry in
@@ -353,7 +131,7 @@ struct ConfigurableLargeWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: WidgetDisplayOptions.configurableKinds[0],
                                intent: LargeWidgetIntent.self, provider: ConfigurableProvider<LargeWidgetIntent>()) { entry in
-            ConfigurableCard(entry: entry)
+            WidgetCard(entry: entry)
         }
         .configurationDisplayName(Text(verbatim: L10n.widget("Custom large widget")))
         .description(Text(verbatim: L10n.widget("Choose a template and platforms for this widget.")))
@@ -366,7 +144,7 @@ struct ConfigurableMediumWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: WidgetDisplayOptions.configurableKinds[1],
                                intent: MediumWidgetIntent.self, provider: ConfigurableProvider<MediumWidgetIntent>()) { entry in
-            ConfigurableCard(entry: entry)
+            WidgetCard(entry: entry)
         }
         .configurationDisplayName(Text(verbatim: L10n.widget("Custom medium widget")))
         .description(Text(verbatim: L10n.widget("Choose a template and platforms for this widget.")))

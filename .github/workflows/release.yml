@@ -89,6 +89,9 @@ jobs:
             exit 1
           fi
 
+      - name: Verify WidgetKit configuration metadata
+        run: bash scripts/verify-widget-bundle.sh build/Hourcade.xcarchive/Products/Applications/Hourcade.app
+
       - name: Re-sign Sparkle nested components
         run: |
           # Sparkle 的二进制 XCFramework 内含 ad-hoc 签名的嵌套可执行文件。

@@ -1,12 +1,12 @@
 import Foundation
 
 /// 系统分别保存每个实例的选择；指定空集合不能退化成全部。
-enum WidgetPlatformSelection: Equatable {
+enum WidgetPlatformSelection: Equatable, Codable {
     case all
     case selected(Set<GamePlatform>)
 }
 
-enum WidgetRecentCount: Int, CaseIterable, Identifiable {
+enum WidgetRecentCount: Int, Codable, CaseIterable, Identifiable {
     case automatic = -1
     case hidden = 0
     case one = 1
@@ -20,7 +20,7 @@ enum WidgetRecentCount: Int, CaseIterable, Identifiable {
 }
 
 /// 宿主预览和 WidgetKit 时间线共享同一份规范化选项。
-struct WidgetDisplayOptions {
+struct WidgetDisplayOptions: Equatable, Codable {
     static let configurableKinds = ["Hourcade.Configurable.Large", "Hourcade.Configurable.Medium"]
 
     var selection: WidgetPlatformSelection = .all
@@ -28,6 +28,24 @@ struct WidgetDisplayOptions {
     var recentCount: WidgetRecentCount = .automatic
     var showsFortnightStats = true
     var rotatesBackground = true
+
+    // 只在用户点保存时写入，按经典款的稳定 kind 隔离。单平台款始终沿用原平台。
+    static func saved(for style: AggregateStyle, in defaults: UserDefaults) -> Self {
+        if let platform = style.platform { return Self(singlePlatform: platform) }
+        guard let data = defaults.data(forKey: style.liveWidgetKind),
+              let options = try? JSONDecoder().decode(Self.self, from: data),
+              options.singlePlatform == nil else { return Self() }
+        return options
+    }
+
+    func save(for style: AggregateStyle, in defaults: UserDefaults) throws {
+        guard style.platform == nil, singlePlatform == nil else { return }
+        if self == Self() {
+            defaults.removeObject(forKey: style.liveWidgetKind)
+        } else {
+            defaults.set(try JSONEncoder().encode(self), forKey: style.liveWidgetKind)
+        }
+    }
 
     func resolve(_ source: WidgetSnapshots, at date: Date) -> WidgetResolvedContent {
         let snapshot: GameSnapshot
